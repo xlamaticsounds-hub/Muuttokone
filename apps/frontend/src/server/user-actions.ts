@@ -53,7 +53,11 @@ async function ensureWorkerForCrewLead(user: UserInput) {
   if (!existing) await prisma.worker.create({ data: { teamId: user.teamId, name: user.name, active: true } });
 }
 
-export async function createUser(input: { email: string; name: string; role: string; teamId?: string | null }): Promise<UserActionResult> {
+/**
+ * Uusi käyttäjä. password: omistajan itse valitsema salasana (käyttäjä kirjautuu sillä suoraan, ei
+ * vaihtopakkoa). Ilman sitä arvotaan väliaikainen, joka vaihdetaan ensimmäisellä kirjautumisella.
+ */
+export async function createUser(input: { email: string; name: string; role: string; teamId?: string | null; password?: string }): Promise<UserActionResult> {
   const session = await getOwnerSession();
   if (!session) return noAccess;
   const email = typeof input.email === 'string' ? normalizeEmail(input.email) : '';
@@ -63,23 +67,30 @@ export async function createUser(input: { email: string; name: string; role: str
 
   try {
     if (await findUserByEmail(email)) return { success: false, message: 'Tällä sähköpostilla on jo käyttäjä.' };
-    const tempPassword = generateTempPassword();
+    const chosen = typeof input.password === 'string' && input.password !== '' ? input.password : null;
+    if (chosen !== null) {
+      const problem = passwordProblem(chosen);
+      if (problem) return { success: false, message: problem };
+    }
+    const tempPassword = chosen === null ? generateTempPassword() : undefined;
     const user = await prisma.user.create({
       data: {
         email,
         name: parsed.name,
         role: parsed.role,
         teamId: parsed.teamId,
-        passwordHash: await hashPassword(tempPassword),
-        mustChangePassword: true,
+        passwordHash: await hashPassword(chosen ?? tempPassword!),
+        mustChangePassword: chosen === null,
         active: true,
         createdBy: session.user.email,
       },
     });
     await ensureWorkerForCrewLead(parsed);
     await log('user.create', user.id, `Käyttäjä lisätty: ${email} (${ROLE_LABELS[parsed.role]}${parsed.teamId ? `, ${teamLabel(parsed.teamId)}` : ''})`, session.user.email);
+    // Aiemmat epäonnistuneet yritykset (tunnusta ei vielä ollut) eivät saa lukita uutta tunnusta
+    await clearFailedLogins(email, session.user.email);
     refreshUsers();
-    return { success: true, tempPassword };
+    return tempPassword ? { success: true, tempPassword } : { success: true };
   } catch (error) {
     console.error('[user-actions] createUser epäonnistui', error);
     return { success: false, message: 'Käyttäjän lisäys epäonnistui. Yritä uudelleen.' };
@@ -150,6 +161,30 @@ export async function resetUserPassword(id: string): Promise<UserActionResult> {
   } catch (error) {
     console.error('[user-actions] resetUserPassword epäonnistui', error);
     return { success: false, message: 'Salasanan nollaus epäonnistui. Yritä uudelleen.' };
+  }
+}
+
+/**
+ * Omistaja asettaa käyttäjälle salasanan itse (esim. kertoo sen puhelimessa). Toimii heti, ei vaihtopakkoa,
+ * ja avaa mahdollisen kirjautumislukon.
+ */
+export async function setUserPassword(id: string, password: string): Promise<UserActionResult> {
+  const session = await getOwnerSession();
+  if (!session) return noAccess;
+  const next = typeof password === 'string' ? password : '';
+  const problem = passwordProblem(next);
+  if (problem) return { success: false, message: problem };
+  try {
+    const user = await prisma.user.findUnique({ where: { id } });
+    if (!user) return { success: false, message: 'Käyttäjää ei löytynyt.' };
+    await prisma.user.update({ where: { id }, data: { passwordHash: await hashPassword(next), mustChangePassword: false } });
+    await clearFailedLogins(user.email, session.user.email);
+    await log('user.password_set', id, `Omistaja asetti salasanan: ${user.email}`, session.user.email);
+    refreshUsers();
+    return { success: true };
+  } catch (error) {
+    console.error('[user-actions] setUserPassword epäonnistui', error);
+    return { success: false, message: 'Salasanan tallennus epäonnistui. Yritä uudelleen.' };
   }
 }
 

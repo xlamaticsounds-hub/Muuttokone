@@ -38,7 +38,7 @@ export const LOGIN_PATH = '/kirjaudu';
 /** Kirjautumisen virhekoodi, kun sähköpostilla on liian monta väärää yritystä (server/auth.ts). */
 export const LOGIN_LOCKED_ERROR = 'LoginLocked';
 export const LOGIN_LOCKED_MESSAGE =
-  'Liian monta väärää yritystä. Kirjautuminen on estetty 15 minuutiksi, tai pyydä omistajalta uusi väliaikainen salasana (se avaa eston heti).';
+  'Liian monta väärää yritystä. Kirjautuminen on estetty 15 minuutiksi, tai pyydä omistajaa asettamaan uusi salasana (se avaa eston heti).';
 
 /** Epäonnistuneen kirjautumisen syy lokissa (server/login.ts) ja käyttäjähallinnassa. */
 export type LoginFailureReason = 'no_user' | 'inactive' | 'no_password' | 'wrong_password' | 'locked' | 'db_error';
@@ -52,6 +52,45 @@ export const LOGIN_FAILURE_LABELS: Record<LoginFailureReason, string> = {
 };
 export const loginFailureLabel = (reason: unknown): string =>
   typeof reason === 'string' && reason in LOGIN_FAILURE_LABELS ? LOGIN_FAILURE_LABELS[reason as LoginFailureReason] : 'syy tuntematon';
+
+/**
+ * NextAuthin virhekoodi kullekin syylle (server/login.ts heittää, lomake saa sen result.errorina).
+ * Kirjautumissivu kertoo tarkan syyn: yksi yhteinen "sähköposti tai salasana väärin" ei kertonut,
+ * oliko vika osoitteessa vai salasanassa, eikä käyttäjä päässyt eteenpäin.
+ */
+export const LOGIN_ERROR_CODES: Record<LoginFailureReason, string> = {
+  no_user: 'LoginNoUser',
+  inactive: 'LoginInactive',
+  no_password: 'LoginNoPassword',
+  wrong_password: 'LoginWrongPassword',
+  locked: LOGIN_LOCKED_ERROR,
+  db_error: 'LoginDbError',
+};
+
+/** Selkokielinen virhe kirjautumissivulle NextAuthin virhekoodista. null = ei virhettä näytettäväksi. */
+export function loginErrorMessage(code: string | null | undefined, email?: string): string | null {
+  if (!code || code === 'SessionRequired') return null;
+  const address = email?.trim() ? ` ${email.trim().toLowerCase()}` : '';
+  switch (code) {
+    case LOGIN_ERROR_CODES.no_user:
+      return `Sähköpostilla${address} ei ole tunnusta. Tarkista osoite tai pyydä omistajaa lisäämään sinut Käyttäjät-sivulla.`;
+    case LOGIN_ERROR_CODES.wrong_password:
+    case 'CredentialsSignin':
+      return 'Salasana on väärin. Kirjoita se itse (puhelin voi täyttää vanhan) tai pyydä omistajaa asettamaan uusi salasana.';
+    case LOGIN_ERROR_CODES.inactive:
+      return 'Tunnuksesi on poistettu käytöstä. Ota yhteys omistajaan.';
+    case LOGIN_ERROR_CODES.no_password:
+      return 'Tunnuksellasi ei ole vielä salasanaa. Pyydä omistajaa asettamaan salasana Käyttäjät-sivulla.';
+    case LOGIN_ERROR_CODES.db_error:
+      return 'Palvelussa on häiriö (tietokanta ei vastaa). Yritä hetken päästä uudelleen.';
+    case LOGIN_LOCKED_ERROR:
+      return LOGIN_LOCKED_MESSAGE;
+    case 'AccessDenied':
+      return 'Google-kirjautuminen on vain omistajille. Kirjaudu sähköpostilla ja salasanalla.';
+    default:
+      return 'Kirjautuminen ei onnistunut. Yritä uudelleen.';
+  }
+}
 
 /** Kirjautumissivu, jolta palataan annetulle hallinnan sivulle. */
 export function loginUrl(callbackPath: string): string {

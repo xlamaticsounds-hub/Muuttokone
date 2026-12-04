@@ -29,6 +29,7 @@ export default async function KayttajatPage() {
   let users: UserDto[] = [];
   let workers: WorkerDto[] = [];
   let failures: FailedLogin[] = [];
+  let missingOwners: string[] = [];
   try {
     const since = new Date(Date.now() - FAILURE_DAYS * 86_400_000);
     const [userRows, workerRows, failureRows, passwordRows] = await Promise.all([
@@ -40,7 +41,7 @@ export default async function KayttajatPage() {
         take: 50,
       }),
       prisma.log.findMany({
-        where: { action: { in: ['user.password_reset', 'user.password_changed'] } },
+        where: { action: { in: ['user.password_reset', 'user.password_set', 'user.password_changed'] } },
         orderBy: { createdAt: 'desc' },
         take: 200,
       }),
@@ -66,10 +67,14 @@ export default async function KayttajatPage() {
       lastFailure: failure ? { at: failure.createdAt.toISOString(), reason: logReason(failure) } : null,
       locked: lockedFlags[i],
       passwordEvent: passwordLog
-        ? { at: passwordLog.createdAt.toISOString(), kind: passwordLog.action === 'user.password_reset' ? 'reset' : 'changed' }
+        ? {
+            at: passwordLog.createdAt.toISOString(),
+            kind: passwordLog.action === 'user.password_reset' ? 'reset' : passwordLog.action === 'user.password_set' ? 'set' : 'changed',
+          }
         : null,
       };
     });
+    missingOwners = envOwners.filter((email) => !userRows.some((u) => u.email === email));
     workers = workerRows.map((w) => ({ id: w.id, teamId: w.teamId, name: w.name, active: w.active }));
   } catch (error) {
     dbUnavailable = true;
@@ -81,7 +86,7 @@ export default async function KayttajatPage() {
       <div>
         <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Käyttäjät</h1>
         <p className="text-sm text-gray-500 dark:text-gray-400">
-          Hallinnan käyttäjät ja oikeudet. Uusi käyttäjä saa väliaikaisen salasanan, joka vaihdetaan ensimmäisellä kirjautumisella.
+          Hallinnan käyttäjät ja oikeudet. Valitset käyttäjän salasanan itse (Lisää käyttäjä / Aseta salasana) ja kerrot sen hänelle.
         </p>
       </div>
 
@@ -91,7 +96,7 @@ export default async function KayttajatPage() {
         </div>
       )}
 
-      <UsersManager users={users} teams={TEAMS.map((t) => ({ id: t.id, name: t.name }))} />
+      <UsersManager users={users} teams={TEAMS.map((t) => ({ id: t.id, name: t.name }))} missingOwners={missingOwners} />
 
       <section className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm sm:p-5 dark:border-gray-700 dark:bg-gray-800">
         <h2 className="text-lg font-semibold text-gray-900 dark:text-white">Epäonnistuneet kirjautumiset ({FAILURE_DAYS} pv)</h2>

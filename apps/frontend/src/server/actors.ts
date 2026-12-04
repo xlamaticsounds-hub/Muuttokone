@@ -21,6 +21,24 @@ export function envOwnerEmails(): string[] {
 
 export const isEnvOwner = (email: string | null | undefined) => Boolean(email) && envOwnerEmails().includes(normalizeEmail(email!));
 
+// Saman postilaatikon vaihtoehtoiset osoitteet: Protonin käyttäjänimi on sama kaikissa sen domaineissa,
+// ja googlemail.com on gmail.com. Esim. tunnus paavo@proton.me, kirjautuja kirjoittaa paavo@protonmail.com.
+const DOMAIN_ALIASES = [
+  ['proton.me', 'protonmail.com', 'protonmail.ch', 'pm.me'],
+  ['gmail.com', 'googlemail.com'],
+];
+
+/** Muut osoitteet, jotka ovat samaa postilaatikkoa kuin email (ei itseään). */
+export function emailAliases(email: string): string[] {
+  const normalized = normalizeEmail(email);
+  const at = normalized.lastIndexOf('@');
+  if (at < 1) return [];
+  const local = normalized.slice(0, at);
+  const domain = normalized.slice(at + 1);
+  const group = DOMAIN_ALIASES.find((domains) => domains.includes(domain));
+  return group ? group.filter((d) => d !== domain).map((d) => `${local}@${d}`) : [];
+}
+
 type UserRow = {
   id: string;
   email: string;

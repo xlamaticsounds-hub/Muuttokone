@@ -3,7 +3,7 @@
 import { useState, type FormEvent } from 'react';
 import { signIn } from 'next-auth/react';
 import { Eye, EyeOff, Loader2 } from 'lucide-react';
-import { LOGIN_LOCKED_ERROR, LOGIN_LOCKED_MESSAGE } from '@/lib/access';
+import { loginErrorMessage } from '@/lib/access';
 
 const inputClass =
   'block h-12 w-full rounded-xl border border-gray-300 bg-white px-4 text-base text-gray-900 shadow-sm outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/30';
@@ -31,11 +31,8 @@ export default function LoginForm({
     try {
       const result = await signIn('credentials', { email: email.trim(), password, redirect: false, callbackUrl });
       if (!result?.ok || result.error) {
-        setError(
-          result?.error === LOGIN_LOCKED_ERROR
-            ? LOGIN_LOCKED_MESSAGE
-            : 'Sähköposti tai salasana on väärin. Jos vaihdoit juuri salasanan, kirjoita uusi salasana itse: puhelin voi täyttää vanhan. Monen väärän yrityksen jälkeen kirjautuminen estetään 15 minuutiksi.',
-        );
+        // Tarkka syy palvelimelta (server/login.ts): väärä osoite, väärä salasana, lukitus ...
+        setError(loginErrorMessage(result?.error || 'CredentialsSignin', email));
         setPassword('');
         setPending(false);
         return;

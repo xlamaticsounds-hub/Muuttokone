@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { getActor } from '@/server/access';
 import { hasGoogleOAuth } from '@/server/auth';
-import { LOGIN_LOCKED_ERROR, LOGIN_LOCKED_MESSAGE, homePath, safeCallbackPath } from '@/lib/access';
+import { homePath, loginErrorMessage, safeCallbackPath } from '@/lib/access';
 import LoginForm from './LoginForm';
 
 // Hallinnan kirjautuminen Muuttokoneen ilmeellä (NextAuthin oletussivun tilalla, server/auth.ts: pages).
@@ -17,14 +17,6 @@ export const metadata: Metadata = {
 
 export const dynamic = 'force-dynamic';
 
-// NextAuthin virhekoodit (?error=), joista käyttäjälle kerrotaan selkokielellä.
-function errorMessage(code: string | undefined): string | null {
-  if (!code || code === 'SessionRequired') return null;
-  if (code === 'CredentialsSignin') return 'Sähköposti tai salasana on väärin. Jos vaihdoit juuri salasanan, kirjoita uusi salasana itse: puhelin voi täyttää vanhan.';
-  if (code === LOGIN_LOCKED_ERROR) return LOGIN_LOCKED_MESSAGE;
-  if (code === 'AccessDenied') return 'Google-kirjautuminen on vain omistajille. Kirjaudu sähköpostilla ja salasanalla.';
-  return 'Kirjautuminen ei onnistunut. Yritä uudelleen.';
-}
 
 export default async function KirjauduPage({
   searchParams,
@@ -60,10 +52,10 @@ export default async function KirjauduPage({
           <h1 className="font-outfit text-3xl font-black text-gray-900">Kirjaudu hallintaan</h1>
           <p className="mt-1 text-gray-600">Muuttokoneen henkilökunnalle.</p>
 
-          <LoginForm callbackUrl={callback ?? '/hallinta'} initialError={errorMessage(error)} showGoogle={hasGoogleOAuth} />
+          <LoginForm callbackUrl={callback ?? '/hallinta'} initialError={loginErrorMessage(error)} showGoogle={hasGoogleOAuth} />
 
           <p className="mt-8 text-sm text-gray-500">
-            Unohtuiko salasana? Pyydä uusi väliaikainen salasana Muuttokoneen omistajalta.
+            Unohtuiko salasana? Pyydä Muuttokoneen omistajaa asettamaan uusi.
           </p>
         </div>
 
