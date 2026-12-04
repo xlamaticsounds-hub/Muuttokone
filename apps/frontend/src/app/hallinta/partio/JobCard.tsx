@@ -50,11 +50,6 @@ export default function JobCard({ job, open = false }: { job: CrewJob; open?: bo
             {job.size && <p className="text-sm text-gray-600 dark:text-gray-300">{job.size}</p>}
           </div>
           <div className="flex flex-col items-end gap-2">
-            {!job.confirmed && (
-              <span className="rounded-full bg-amber-50 px-2 py-0.5 text-xs font-bold text-amber-800 ring-1 ring-inset ring-amber-200 dark:bg-amber-900/20 dark:text-amber-300 dark:ring-amber-900/40">
-                Alustava
-              </span>
-            )}
             {job.phone && (
               <a
                 href={`tel:${job.phone.replace(/\s+/g, '')}`}

@@ -15,7 +15,6 @@ export type CrewJob = {
   id: string;
   dateKey: string | null;
   time: string | null;
-  confirmed: boolean;
   customer: string;
   phone: string | null;
   fromAddress: string | null;
@@ -81,7 +80,6 @@ export function toCrewJob(lead: Lead & { contact: Contact }): CrewJob {
     id: lead.id,
     dateKey: lead.requestedDate ? dateToKey(lead.requestedDate) : null,
     time: leadPreferredTime(pfd),
-    confirmed: lead.status === 'WON', // WON = vahvistettu; muut aktiiviset näytetään alustavina
     customer: [lead.contact.firstName, lead.contact.lastName].filter(Boolean).join(' ') || lead.contact.companyName || 'Asiakas',
     phone: lead.contact.phone ?? null,
     fromAddress: lead.fromAddress,

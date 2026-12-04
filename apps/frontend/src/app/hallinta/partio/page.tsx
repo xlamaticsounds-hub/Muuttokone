@@ -5,7 +5,7 @@ import { loadInventoryRentals } from '@/server/box-rentals';
 import { toCrewJob, type CrewJob } from '@/server/crew-jobs';
 import { CREW_HOME, crewCanEditEntry, isAdminRole } from '@/lib/access';
 import { TEAMS, TEAM_TAMPERE, isTeamId, teamLabel } from '@/lib/teams';
-import { INACTIVE_JOB_STATUSES } from '@/lib/lead-status';
+import { CREW_JOB_STATUSES } from '@/lib/lead-status';
 import { addDaysToKey, dateToKey } from '@/lib/box-inventory';
 import { toHelsinkiDateInput } from '@/lib/helsinki-time';
 import { periodRanges, summarizePeriod, workerHours } from '@/lib/work-time';
@@ -23,7 +23,7 @@ const DAY_MS = 86_400_000;
 const JOB_DAYS_AHEAD = 14;
 const BOX_DAYS_AHEAD = 7;
 
-// Partiosivu (puhelimelle): oman tiimin keikat ilman hintoja, työaikaleimat työntekijöittäin ja laatikoiden
+// Partiosivu (puhelimelle): oman tiimin vahvistetut keikat (SCHEDULED, WON) ilman hintoja, työaikaleimat työntekijöittäin ja laatikoiden
 // toimitukset/noudot. Partionjohtaja näkee vain tämän sivun. Omistaja ja aluevastaava näkevät saman näkymän
 // (omistaja valitsee tiimin) ja ylläpitävät tiimin työntekijälistaa.
 export default async function PartioPage({ searchParams }: { searchParams: Promise<{ tiimi?: string }> }) {
@@ -61,7 +61,7 @@ export default async function PartioPage({ searchParams }: { searchParams: Promi
         where: {
           teamId,
           deletedAt: null,
-          status: { notIn: INACTIVE_JOB_STATUSES },
+          status: { in: CREW_JOB_STATUSES },
           requestedDate: { gte: new Date(todayUtc.getTime() - 7 * DAY_MS), lt: new Date(todayUtc.getTime() + (JOB_DAYS_AHEAD + 1) * DAY_MS) },
         },
         include: { contact: true },

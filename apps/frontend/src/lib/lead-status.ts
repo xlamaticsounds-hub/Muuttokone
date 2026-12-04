@@ -69,3 +69,6 @@ export const LEAD_STATUS_PILL_CLASSES: Record<LeadStatus, string> = {
 
 /** Tilat joissa keikka ei ole enää tulossa (keikat-lista, dashboardin tulevat keikat). */
 export const INACTIVE_JOB_STATUSES: LeadStatus[] = ['LOST', 'ARCHIVED', 'CANCELLED', 'COMPLETED', 'INVOICED', 'PAID'];
+
+/** Partiosivun keikat: vain vahvistetut (kalenterissa olevat). Tarjouspyynnöt ja lähetetyt tarjoukset eivät näy partiolle. */
+export const CREW_JOB_STATUSES: LeadStatus[] = ['SCHEDULED', 'WON'];

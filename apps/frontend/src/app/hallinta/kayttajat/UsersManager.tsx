@@ -27,7 +27,7 @@ type Team = { id: string; name: string };
 const ROLE_HELP: Record<Role, string> = {
   OWNER: 'Kaikki tiimit ja toiminnot, myös käyttäjähallinta.',
   TEAM_ADMIN: 'Hallinnan työkalut, mutta vain oman tiimin keikat, työajat ja laatikot. Ei raportteja, ennustetta eikä asetuksia.',
-  CREW_LEAD: 'Vain partiosivu: oman tiimin keikat ilman hintoja, työaikaleimat ja laatikoiden toimitukset.',
+  CREW_LEAD: 'Vain partiosivu: oman tiimin vahvistetut keikat ilman hintoja, työaikaleimat ja laatikoiden toimitukset.',
 };
 
 const ROLE_PILL: Record<string, string> = {
