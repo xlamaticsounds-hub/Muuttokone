@@ -6,6 +6,14 @@ import { useRouter } from 'next/navigation';
 import { ArrowLeft, Sparkles } from 'lucide-react';
 import ImagePicker, { type PickedImage } from '../../ImagePicker';
 import OfferFields, { amountToInput, linesToPayload, newLine, type OfferFieldsValue } from '../OfferFields';
+import JobDetailsFields from './JobDetailsFields';
+import {
+  EMPTY_JOB_DETAILS,
+  jobDetailsFromForm,
+  jobDetailsToForm,
+  mergeJobDetailsForm,
+  type JobDetailsForm,
+} from '@/lib/job-details';
 import { cardClass, inputClass, labelClass, primaryButton, secondaryButton, textareaClass } from '../../form-styles';
 import {
   DEFAULT_EXTERNAL_SOURCE,
@@ -30,6 +38,7 @@ export default function ExternalLeadForm({ todayIso, aiEnabled }: { todayIso: st
   const [customer, setCustomer] = useState({ name: '', phone: '', email: '' });
   const [job, setJob] = useState({ fromAddress: '', toAddress: '', date: '', time: '', source: DEFAULT_EXTERNAL_SOURCE, sourceDetail: '' });
   const [status, setStatus] = useState<ExternalLeadStatus>('PROPOSAL_SENT');
+  const [details, setDetails] = useState<JobDetailsForm>(() => jobDetailsToForm(EMPTY_JOB_DETAILS));
   const [offer, setOffer] = useState<OfferFieldsValue>({
     type: 'tarjous',
     description: DEFAULT_OFFER_DESCRIPTION,
@@ -63,6 +72,7 @@ export default function ExternalLeadForm({ todayIso, aiEnabled }: { todayIso: st
       time: e.time ?? j.time,
       source: e.source ?? j.source,
     }));
+    if (e.details) setDetails((d) => mergeJobDetailsForm(d, jobDetailsToForm(e.details)));
     const draft = priceDraftFromExtraction(e);
     const type: OfferType = e.agreed ? 'vahvistus' : 'tarjous';
     setOffer((o) => ({
@@ -108,6 +118,7 @@ export default function ExternalLeadForm({ todayIso, aiEnabled }: { todayIso: st
         status,
         conversationNotes: conversation,
         summary: aiInfo?.summary ?? null,
+        details: jobDetailsFromForm(details),
         offer: { ...offer, lines: linesToPayload(offer.lines) },
       }),
     );
@@ -246,7 +257,13 @@ export default function ExternalLeadForm({ todayIso, aiEnabled }: { todayIso: st
       </section>
 
       <section className={cardClass}>
-        <h2 className="mb-3 text-lg font-semibold text-gray-900 dark:text-white">3. Tarjous / tilausvahvistus</h2>
+        <h2 className="text-lg font-semibold text-gray-900 dark:text-white">3. Keikan tiedot</h2>
+        <p className="mb-3 text-sm text-gray-500 dark:text-gray-400">Näkyvät liidin sivulla ja partiolle keikkakortissa. Tarkista tekoälyn täyttämät tiedot.</p>
+        <JobDetailsFields value={details} onChange={(patch) => setDetails((d) => ({ ...d, ...patch }))} idPrefix="ext-job" />
+      </section>
+
+      <section className={cardClass}>
+        <h2 className="mb-3 text-lg font-semibold text-gray-900 dark:text-white">4. Tarjous / tilausvahvistus</h2>
         <OfferFields value={offer} onChange={updateOffer} idPrefix="ext-offer" />
       </section>
 

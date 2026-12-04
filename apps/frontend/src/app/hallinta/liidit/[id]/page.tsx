@@ -33,6 +33,7 @@ import { getAppState } from '@/server/app-state';
 import { leadOrigin } from '@/lib/lead-origin';
 import { calendarEventStart, formatCalendarStart, leadPreferredTime, parsePreferredTime } from '@/lib/calendar-time';
 import { externalSourceLabel } from '@/lib/external-lead';
+import { jobNotesOf } from '@/lib/job-details';
 import NotesBoard from '../../muistiinpanot/NotesBoard';
 import { toNoteDto, type NoteDto } from '../../muistiinpanot/dto';
 import { leadJobLabel, toTimeEntryDto, type TimeEntryDto } from '../../tyoajat/dto';
@@ -92,6 +93,10 @@ export default async function LeadDetailPage({
   const inventoryEntries = getInventoryEntries(pfd);
   const wasteTypeLabels = getWasteTypeLabels(pfd);
   const extraServices = getExtraServices(pfd);
+  // Muualta tulleen keikan muuttajamäärä, muut tiedot ja asiakkaan viesti (lib/job-details.ts). Lomakkeiden
+  // liideillä asiakkaan viesti on jo liidin muistiinpanoissa.
+  const jobNotes = jobNotesOf(pfd);
+  const externalMessage = typeof pfd.customerMessage === 'string' && pfd.customerMessage.trim() ? pfd.customerMessage.trim() : null;
   const serviceTypeLabel = getServiceLabel(pfd);
   const packageLabel = getPackageLabel(pfd);
   const totalItemCount = inventoryEntries.reduce((sum, e) => sum + e.qty, 0);
@@ -483,6 +488,24 @@ export default async function LeadDetailPage({
                     <li key={s}>{s}</li>
                   ))}
                 </ul>
+              </div>
+            )}
+
+            {jobNotes.length > 0 && (
+              <div className="mt-4 border-t border-gray-100 pt-4 dark:border-gray-700">
+                <label className="text-xs font-medium uppercase text-gray-500">Keikan lisätiedot</label>
+                <ul className="mt-1 list-inside list-disc text-sm text-gray-900 dark:text-white">
+                  {jobNotes.map((note, i) => (
+                    <li key={`${note}-${i}`}>{note}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {externalMessage && (
+              <div className="mt-4 border-t border-gray-100 pt-4 dark:border-gray-700">
+                <label className="text-xs font-medium uppercase text-gray-500">Asiakkaan viesti</label>
+                <p className="mt-1 whitespace-pre-wrap text-sm text-gray-900 dark:text-white">{externalMessage}</p>
               </div>
             )}
           </div>

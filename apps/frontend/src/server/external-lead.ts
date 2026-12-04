@@ -18,6 +18,7 @@ import {
   type ExternalLeadInput,
   type ExtractedLead,
 } from '@/lib/external-lead';
+import { APARTMENT_SIZE_IDS, JOB_SERVICE_TYPE_IDS, jobDetailsToLead } from '@/lib/job-details';
 import {
   MAX_ATTACHMENTS_PER_LEAD,
   MAX_IMAGE_BYTES,
@@ -80,6 +81,35 @@ const ExtractionSchema = z.object({
     .describe('Kanava: puhelu, whatsapp (myös tekstiviesti ja Messenger), sahkoposti, muuttomaailma, some (Facebook/Instagram), suositus, muu'),
   summary: z.string().describe('2-4 lauseen sisäinen yhteenveto keskustelusta suomeksi'),
   uncertainties: z.array(z.string()).describe('Puuttuvat tai epävarmat tiedot, jotka pitää tarkistaa ennen tarjousta (suomeksi)'),
+  details: z
+    .object({
+      serviceType: z
+        .enum(JOB_SERVICE_TYPE_IDS)
+        .nullable()
+        .describe('moving = kotimuutto, yritysmuutto = toimiston tai yrityksen muutto, transport = yksittäisten tavaroiden kuljetus, tyoapu = kantoapu ilman kuljetusta, recycling = tavaroiden poisvienti tai kierrätys'),
+      apartmentSize: z
+        .enum(APARTMENT_SIZE_IDS)
+        .nullable()
+        .describe('Lähtöasunnon koko: 1h = yksiö, 2h = kaksio, 3h = kolmio, 4h+ = neljä huonetta tai isompi tai omakotitalo, office = toimisto'),
+      squareMeters: z.number().nullable().describe('Lähtöasunnon pinta-ala neliömetreinä'),
+      volumeM3: z.number().nullable().describe('Tavaramäärä kuutiometreinä, vain jos se mainitaan'),
+      floorFrom: z.number().nullable().describe('Lähtöosoitteen kerros numerona. 0 = katutaso tai omakotitalo ilman portaita'),
+      elevatorFrom: z.boolean().nullable().describe('Onko lähtöosoitteessa hissi'),
+      floorTo: z.number().nullable().describe('Kohdeosoitteen kerros numerona. 0 = katutaso tai omakotitalo ilman portaita'),
+      elevatorTo: z.boolean().nullable().describe('Onko kohdeosoitteessa hissi'),
+      disassembly: z.boolean().describe('Asiakas haluaa huonekalujen purun ja kasauksen'),
+      packing: z.boolean().describe('Asiakas haluaa, että me pakkaamme tavarat'),
+      cleaning: z.boolean().describe('Asiakas haluaa muuttosiivouksen'),
+      items: z
+        .array(z.object({ label: z.string().describe('Tavaran nimi suomeksi, esim. "Kolmen istuttava sohva"'), qty: z.number() }))
+        .describe('Kaikki mainitut huonekalut, kodinkoneet ja isot tai erikoiset tavarat määrineen (esim. piano, kassakaappi, pakastin). Ei pientavaraa.'),
+      additionalStops: z.array(z.string()).describe('Muut nouto- tai vientiosoitteet kuin lähtö ja kohde, esim. varasto'),
+      otherDetails: z
+        .array(z.string())
+        .describe('Muut keikan tekemiseen vaikuttavat tiedot lyhyinä riveinä: kantomatka, pysäköinti, laatikkomäärä tai laatikoiden vuokraus, varastointi, raskaat esineet, aikataulurajoitteet, avaimet. Ei hintoja.'),
+      customerMessage: z.string().nullable().describe('Asiakkaan oma vapaa viesti tai lisätiedot sellaisenaan, esim. Muuttomaailman Lisätiedot-kenttä'),
+    })
+    .describe('Keikan tiedot partiolle ja liidille'),
 });
 
 const SYSTEM_PROMPT =
@@ -88,7 +118,9 @@ const SYSTEM_PROMPT =
   'Säännöt: Älä keksi mitään. Jos tietoa ei ole, palauta null. Keskustelussa voi olla myös Muuttokoneen omia viestejä: hinta on se, ' +
   'jonka Muuttokone tarjosi tai joka sovittiin. Tulkitse suhteelliset päivät (esim. "ensi lauantaina") annetun päivämäärän mukaan ja ' +
   'mainitse tulkinta uncertainties-listassa. Jos vuotta ei mainita, valitse lähin tuleva päivä. Kirjoita kuvaus asiakkaalle näytettäväksi ' +
-  'asiallisella sävyllä.';
+  'asiallisella sävyllä. Poimi details-kohtaan kaikki keikan tiedot, joita muuttoporukka tarvitsee paikan päällä: asunnon koko, ' +
+  'kerrokset ja hissit molemmissa päissä, tavaralista, lisäpalvelut ja muut tiedot. Muuttomaailman tarjouspyynnössä ne ovat ' +
+  'Mistä-, Mihin- ja Lisätiedot-kohdissa. Jos jokin näistä puuttuu keikalta, mainitse se uncertainties-listassa.';
 
 /** Lukee keskustelun kuvat ja muistiinpanot. Heittää virheen, jos tekoälykutsu epäonnistuu. */
 export async function extractLeadFromConversation(text: string, images: UploadedImage[], now = new Date()): Promise<ExtractedLead> {
@@ -152,7 +184,10 @@ export async function createExternalLead(
   const sourceLabel = externalSourceLabel(input.source) ?? 'Muu';
   const origin = [sourceLabel, input.sourceDetail].filter(Boolean).join(', ');
   const total = offerTotals(input.offer.lines).gross;
+  // Keikan tiedot samoihin kenttiin kuin laskurin liideillä (liidin sivu, partiosivu), lib/job-details.ts
+  const details = jobDetailsToLead(input.details);
   const formData: Prisma.InputJsonObject = {
+    ...(details.formData as Prisma.InputJsonObject),
     external: { source: input.source, sourceLabel, detail: input.sourceDetail, createdAt: new Date().toISOString(), createdBy: actor },
     ...(input.time ? { preferredTime: input.time } : {}),
     // Myös 0 € (ilmainen keikka) on vahvistettu hinta, kunhan hintarivejä on
@@ -168,6 +203,7 @@ export async function createExternalLead(
       requestedDate: input.date ? new Date(`${input.date}T00:00:00Z`) : null,
       fromAddress: input.fromAddress,
       toAddress: input.toAddress,
+      ...details.columns,
       notes: [`Keikka muualta (${origin}).`, input.summary].filter(Boolean).join('\n\n'),
       formData,
       ...teamRelation(forcedTeamId ?? suggestTeamId({ fromAddress: input.fromAddress, toAddress: input.toAddress })),

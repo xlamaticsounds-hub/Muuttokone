@@ -66,6 +66,11 @@ describe('normalizeExtraction', () => {
     expect(e.agreed).toBe(false);
   });
 
+  it('poimii keikan tiedot ja kopioi muuttajamäärän niihin', () => {
+    const e = normalizeExtraction({ crewSize: 3, details: { apartmentSize: '3h', floorTo: 5, elevatorTo: true, packing: true } }, today);
+    expect(e.details).toMatchObject({ apartmentSize: '3h', floorTo: 5, elevatorTo: true, packing: true, crewSize: 3 });
+  });
+
   it('kestää minkä tahansa syötteen', () => {
     expect(normalizeExtraction(null, today)).toEqual(EMPTY_EXTRACTION);
     expect(normalizeExtraction('roskaa', today)).toEqual(EMPTY_EXTRACTION);
@@ -147,6 +152,16 @@ describe('normalizeExternalLeadInput', () => {
       lines: [{ label: 'Muuttopalvelu', amount: 390, vatRate: 0 }],
     });
     expect(r.value.conversationNotes).toBe('Asiakas: sopii!\nMe: kiitos');
+  });
+
+  it('ottaa keikan tiedot mukaan tarkistettuina', () => {
+    const r = normalizeExternalLeadInput(
+      { ...input, details: { apartmentSize: '2h', floorFrom: 3, elevatorFrom: false, items: [{ label: 'Sohva', qty: 1 }], serviceType: 'avaruus' } },
+      today,
+    );
+    expect(r.ok && r.value.details).toMatchObject({ apartmentSize: '2h', floorFrom: 3, elevatorFrom: false, items: [{ label: 'Sohva', qty: 1 }], serviceType: null });
+    const without = normalizeExternalLeadInput(input, today);
+    expect(without.ok && without.value.details.items).toEqual([]);
   });
 
   it('käyttää oletuksia tuntemattomille arvoille ja hylkää virheelliset', () => {

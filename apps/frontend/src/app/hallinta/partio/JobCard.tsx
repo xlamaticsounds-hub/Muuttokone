@@ -43,7 +43,8 @@ export default function JobCard({ job, open = false }: { job: CrewJob; open?: bo
           <div>
             <p className="text-sm font-semibold text-blue-700 dark:text-blue-300">
               {formatDay(job.dateKey)}
-              {job.time ? ` · klo ${job.time}` : ''}
+              {/* Aika voi olla jo muodossa "klo 9" (muualta tullut keikka) */}
+              {job.time ? ` · klo ${job.time.replace(/^klo\s*/i, '')}` : ''}
             </p>
             <h3 className="text-lg font-bold text-gray-900 dark:text-white">{job.customer}</h3>
             {job.service && <p className="text-sm text-gray-600 dark:text-gray-300">{job.service}</p>}

@@ -54,6 +54,14 @@ export function getInventoryEntries(data: unknown): InventoryEntry[] {
     }
   }
 
+  // Muualta tulleen keikan tavarat (lib/job-details.ts): kuvakaappauksista luetut, ei laskurin katalogia
+  if (Array.isArray(record.jobItems)) {
+    for (const item of record.jobItems as Array<{ label?: unknown; qty?: unknown }>) {
+      const n = Number(item?.qty);
+      if (typeof item?.label === 'string' && item.label.trim() && n > 0) entries.push({ icon: '📦', label: item.label.trim(), qty: n });
+    }
+  }
+
   return entries;
 }
 

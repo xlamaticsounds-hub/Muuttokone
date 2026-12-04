@@ -1,5 +1,6 @@
 import type { LeadSource } from '@prisma/client';
 import { addDaysIso, isIsoDate, isValidEmail, normalizeOffer, type OfferData } from '@/lib/offer';
+import { EMPTY_JOB_DETAILS, normalizeJobDetails, type JobDetails } from '@/lib/job-details';
 
 // Muualta tulleen keikan kirjaus (puhelu, WhatsApp, Muuttomaailma ym.): lähteet ja tekoälyn
 // keskustelusta poimimien tietojen siistiminen. Tekoäly voi palauttaa mitä tahansa, joten kaikki
@@ -51,6 +52,8 @@ export type ExtractedLead = {
   source: string | null;
   summary: string | null;
   uncertainties: string[];
+  /** Keikan tiedot (asunto, kerrokset, tavarat, lisäpalvelut), lib/job-details.ts */
+  details: JobDetails;
 };
 
 export const EMPTY_EXTRACTION: ExtractedLead = {
@@ -71,6 +74,7 @@ export const EMPTY_EXTRACTION: ExtractedLead = {
   source: null,
   summary: null,
   uncertainties: [],
+  details: EMPTY_JOB_DETAILS,
 };
 
 const clip = (value: unknown, max: number): string | null => {
@@ -119,6 +123,7 @@ export function normalizeExtraction(raw: unknown, todayIso: string): ExtractedLe
   const email = clip(r.email, 160);
   const priceKind: PriceKind = r.priceKind === 'fixed' || r.priceKind === 'hourly' ? r.priceKind : 'unknown';
   const crew = numberIn(r.crewSize, 0, 10);
+  const crewSize = crew != null ? Math.round(crew) : null;
 
   return {
     customerName: clip(r.customerName, 120),
@@ -133,11 +138,13 @@ export function normalizeExtraction(raw: unknown, todayIso: string): ExtractedLe
     priceAmount: numberIn(r.priceAmount, 0, 50_000),
     hourlyRate: numberIn(r.hourlyRate, 0, 1000),
     minHours: numberIn(r.minHours, 0, 24),
-    crewSize: crew != null ? Math.round(crew) : null,
+    crewSize,
     agreed: r.agreed === true,
     source: isExternalSourceId(r.source) ? r.source : null,
     summary: clipMultiline(r.summary, 1500),
     uncertainties,
+    // Muuttajien määrä on hintarivin takia ylätasolla; keikan tiedoissa sama luku partiota varten
+    details: { ...normalizeJobDetails(r.details), crewSize },
   };
 }
 
@@ -181,6 +188,7 @@ export type ExternalLeadInput = {
   status: ExternalLeadStatus;
   conversationNotes: string | null;
   summary: string | null;
+  details: JobDetails;
   offer: OfferData;
 };
 
@@ -232,6 +240,7 @@ export function normalizeExternalLeadInput(raw: unknown, todayIso: string): { ok
       status,
       conversationNotes: clipMultiline(r.conversationNotes, 10_000),
       summary: clipMultiline(r.summary, 1500),
+      details: normalizeJobDetails(r.details),
       offer: offer.value,
     },
   };
