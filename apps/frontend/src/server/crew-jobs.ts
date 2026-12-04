@@ -1,9 +1,11 @@
 // Partiosivun keikkatiedot: vain se, mitä keikalla tarvitaan. Ei hintoja, alennuksia, palkkioita eikä
 // toimiston sisäisiä muistiinpanoja (Lead.notes sisältää esim. "Hinta-arvio: 450€"), koska partionjohtaja
 // ei näe hintoja. Toimisto kirjoittaa partiolle ohjeet erikseen (formData.crewNotes, liidin sivulla).
+// Työn kuvaus tulee tarjous-/vahvistusdokumentin palvelun kuvauksesta (formData.offer.description).
 
 import type { Contact, Lead } from '@prisma/client';
 import { applianceLines } from '@/features/calculator/pricing';
+import { DEFAULT_OFFER_DESCRIPTION } from '@/lib/offer';
 import { getInventoryEntries, getPackageLabel, getServiceLabel, parseLeadFormData } from '@/server/lead-format';
 import { leadPreferredTime } from '@/lib/calendar-time';
 import { dateToKey } from '@/lib/box-inventory';
@@ -23,6 +25,7 @@ export type CrewJob = {
   toFloor: string | null;
   service: string | null;
   size: string | null;
+  description: string | null;
   items: { icon: string; label: string; qty: number }[];
   extras: string[];
   crewNotes: string | null;
@@ -65,6 +68,31 @@ export function crewNotesOf(pfd: Record<string, unknown>): string | null {
   return typeof value === 'string' && value.trim() ? value.trim() : null;
 }
 
+// Euromäärä: "390 €", "€390", "45 e", "120 euroa", "69 €/h"
+const PRICE_RE = /€|\d\s*(e|eur|euro[a-zäö]*)\b/i;
+
+/**
+ * Tarjous-/vahvistusdokumentin palvelun kuvaus partiolle. Hinnan sisältävät lauseet jätetään pois,
+ * koska kuvaus on vapaata tekstiä. Tallentamattoman dokumentin oletuskuvausta ei näytetä.
+ */
+export function crewDescriptionOf(pfd: Record<string, unknown>): string | null {
+  const offer = pfd.offer && typeof pfd.offer === 'object' ? (pfd.offer as Record<string, unknown>) : null;
+  const raw = typeof offer?.description === 'string' ? offer.description.trim() : '';
+  if (!raw || raw === DEFAULT_OFFER_DESCRIPTION) return null;
+  const text = raw
+    .split('\n')
+    .map((line) =>
+      line
+        .split(/(?<=[.!?])\s+/)
+        .filter((sentence) => !PRICE_RE.test(sentence))
+        .join(' ')
+        .trim(),
+    )
+    .filter(Boolean)
+    .join('\n');
+  return text || null;
+}
+
 export function toCrewJob(lead: Lead & { contact: Contact }): CrewJob {
   const pfd = parseLeadFormData(lead.formData);
   const payload = pfd.payload && typeof pfd.payload === 'object' ? (pfd.payload as Record<string, unknown>) : {};
@@ -88,6 +116,7 @@ export function toCrewJob(lead: Lead & { contact: Contact }): CrewJob {
     toFloor: floorText(pfd.floorTo, pfd.elevatorTo),
     service,
     size: sizeParts.length ? sizeParts.join(' · ') : null,
+    description: crewDescriptionOf(pfd),
     items: getInventoryEntries(pfd),
     extras: crewExtras(pfd),
     crewNotes: crewNotesOf(pfd),

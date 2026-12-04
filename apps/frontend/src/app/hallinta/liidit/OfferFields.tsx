@@ -86,6 +86,7 @@ export default function OfferFields({
 
       <div>
         <label htmlFor={`${idPrefix}-description`} className={labelClass}>Palvelun kuvaus</label>
+        <p className="mb-1 text-xs text-gray-500 dark:text-gray-400">Näkyy partiolle työn kuvauksena. Hinnan sisältävät lauseet jätetään partiolta pois.</p>
         <textarea
           id={`${idPrefix}-description`}
           rows={3}

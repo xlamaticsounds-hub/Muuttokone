@@ -62,6 +62,13 @@ export default function JobCard({ job, open = false }: { job: CrewJob; open?: bo
           </div>
         </div>
 
+        {job.description && (
+          <div className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-sm text-gray-900 dark:border-gray-700 dark:bg-gray-900/40 dark:text-gray-100">
+            <p className="text-xs font-bold uppercase text-gray-500 dark:text-gray-400">Työn kuvaus</p>
+            <p className="whitespace-pre-wrap">{job.description}</p>
+          </div>
+        )}
+
         {job.crewNotes && (
           <div className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-950 dark:border-blue-900/40 dark:bg-blue-900/20 dark:text-blue-100">
             <p className="text-xs font-bold uppercase">Ohjeet toimistolta</p>
