@@ -177,7 +177,11 @@ export async function deleteUser(id: string): Promise<UserActionResult> {
   }
 }
 
-/** Oma salasana. Nykyistä ei kysytä, jos sitä ei vielä ole (omistaja kirjautunut hätäavaimella). */
+/**
+ * Oma salasana. Nykyistä ei kysytä, jos sitä ei vielä ole (omistaja kirjautunut hätäavaimella) tai jos
+ * käyttäjä kirjautui juuri väliaikaisella salasanalla (vaihtopakko): sen kirjoittaminen toiseen kertaan
+ * puhelimella oli turha virhekohta, ja kirjautuminen on jo todistanut sen.
+ */
 export async function changeOwnPassword(input: { current?: string; next: string; confirm: string }): Promise<UserActionResult> {
   const actor = await getActor();
   if (!actor) return { success: false, message: 'Kirjaudu sisään.' };
@@ -188,9 +192,11 @@ export async function changeOwnPassword(input: { current?: string; next: string;
 
   try {
     const user = await findUserByEmail(actor.email);
-    if (user?.passwordHash) {
+    if (user?.passwordHash && !user.mustChangePassword) {
       if (!(await verifyUserPassword(input.current ?? '', user))) return { success: false, message: 'Nykyinen salasana on väärin.' };
-      if (await verifyPassword(next, user.passwordHash)) return { success: false, message: 'Valitse eri salasana kuin nykyinen.' };
+    }
+    if (user?.passwordHash && (await verifyPassword(next, user.passwordHash))) {
+      return { success: false, message: 'Valitse eri salasana kuin nykyinen.' };
     }
     const passwordHash = await hashPassword(next);
     if (user) {
@@ -202,6 +208,8 @@ export async function changeOwnPassword(input: { current?: string; next: string;
       });
     }
     await log('user.password_changed', user?.id ?? actor.email, `Salasana vaihdettu: ${actor.email}`, actor.email);
+    // Vanhat väärät yritykset (esim. puhelimen täyttämä vanha salasana) eivät saa lukita uutta salasanaa
+    await clearFailedLogins(actor.email, actor.email);
     return { success: true };
   } catch (error) {
     console.error('[user-actions] changeOwnPassword epäonnistui', error);

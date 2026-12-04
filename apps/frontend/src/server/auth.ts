@@ -1,9 +1,9 @@
 import NextAuth, { type NextAuthOptions } from "next-auth";
 import GoogleProvider from "next-auth/providers/google";
 import CredentialsProvider from "next-auth/providers/credentials";
-import { findUserByEmail, isEnvOwner, normalizeEmail, recordLogin, resolveActor, tooManyFailedLogins } from "@/server/actors";
-import { safeEqual, verifyUserPassword } from "@/server/password";
-import { LOGIN_LOCKED_ERROR, LOGIN_PATH } from "@/lib/access";
+import { recordLogin, resolveActor } from "@/server/actors";
+import { authorizeCredentials } from "@/server/login";
+import { LOGIN_PATH } from "@/lib/access";
 
 // Kirjautuminen: jokaisella hallinnan käyttäjällä on oma salasana (User-taulu, käyttäjähallinta
 // /hallinta/kayttajat). Yhteinen ADMIN_LOGIN_PASSWORD toimii enää hätäavaimena ympäristömuuttujan
@@ -15,7 +15,6 @@ const useSecureCookies = process.env.NEXTAUTH_URL?.startsWith("https://") || pro
 const googleClientId = process.env.GOOGLE_CLIENT_ID ?? "";
 const googleClientSecret = process.env.GOOGLE_CLIENT_SECRET ?? "";
 export const hasGoogleOAuth = Boolean(googleClientId && googleClientSecret);
-const adminLoginPassword = process.env.ADMIN_LOGIN_PASSWORD ?? "";
 
 export const authOptions: NextAuthOptions = {
   debug: process.env.NODE_ENV === "development",
@@ -43,30 +42,9 @@ export const authOptions: NextAuthOptions = {
         email: { label: "Sähköposti", type: "email" },
         password: { label: "Salasana", type: "password" },
       },
+      // Lukitus, oma salasana, hätäavain ja epäonnistumisen syyn kirjaus: server/login.ts
       async authorize(credentials) {
-        const email = credentials?.email ? normalizeEmail(credentials.email) : "";
-        const password = credentials?.password ?? "";
-
-        if (!email || !password) return null;
-        // Oma virhe lukitukselle: muuten oikeakin salasana näyttää lomakkeella väärältä
-        if (await tooManyFailedLogins(email)) throw new Error(LOGIN_LOCKED_ERROR);
-
-        const user = await findUserByEmail(email);
-
-        // 1) Oma salasana. Väliaikainen hyväksytään myös puhelimen muokkaamana (iso alkukirjain, välilyönnit).
-        if (user?.active && user.passwordHash && (await verifyUserPassword(password, user))) {
-          await recordLogin(email, true, { method: "password" });
-          return { id: user.id, email, name: user.name };
-        }
-
-        // 2) Hätäavain: vain ympäristömuuttujan omistajat, eikä käytöstä poistettu käyttäjä
-        if (isEnvOwner(email) && (!user || user.active) && adminLoginPassword && safeEqual(password, adminLoginPassword)) {
-          await recordLogin(email, true, { method: "emergency_key" });
-          return { id: user?.id ?? email, email, name: user?.name ?? email };
-        }
-
-        await recordLogin(email, false);
-        return null;
+        return authorizeCredentials(credentials?.email, credentials?.password);
       },
     }),
   ],

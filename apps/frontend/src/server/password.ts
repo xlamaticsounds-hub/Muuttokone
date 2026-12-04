@@ -18,9 +18,10 @@ function derive(password: string, salt: Buffer, keyLength: number, options: Scry
   });
 }
 
+/** Tiivisteeseen menee NFC-muoto: ä/ö kirjoitetaan eri laitteilla eri Unicode-muodoissa (ks. passwordCandidates). */
 export async function hashPassword(password: string): Promise<string> {
   const salt = randomBytes(16);
-  const key = await derive(password, salt, KEY_LENGTH, { N, r: R, p: P });
+  const key = await derive(password.normalize('NFC'), salt, KEY_LENGTH, { N, r: R, p: P });
   return ['scrypt', N, R, P, salt.toString('base64'), key.toString('base64')].join('$');
 }
 
@@ -47,6 +48,8 @@ export function passwordProblem(password: string): string | null {
   if (password.length < MIN_PASSWORD_LENGTH) return `Salasanan pitää olla vähintään ${MIN_PASSWORD_LENGTH} merkkiä.`;
   if (password.length > MAX_PASSWORD_LENGTH) return 'Salasana on liian pitkä.';
   if (!password.trim()) return 'Salasana ei voi olla pelkkiä välilyöntejä.';
+  // Näkymätön välilyönti lopussa (puhelimen ehdotus) teki salasanasta myöhemmin "väärän"
+  if (password !== password.trim()) return 'Salasana ei voi alkaa eikä päättyä välilyöntiin.';
   return null;
 }
 
@@ -70,11 +73,29 @@ export function normalizeTempPassword(input: string): string | null {
   return [compact.slice(0, 4), compact.slice(4, 8), compact.slice(8)].join('-');
 }
 
+/**
+ * Kirjoitettu salasana ja sen tavalliset puhelimen/selaimen muunnokset, kokeilujärjestyksessä:
+ * sellaisenaan, ä/ö NFC-muodossa (iOS/Android/kopioitu teksti voivat tuottaa eri tavut), ilman
+ * välilyöntejä alussa ja lopussa (näppäimistön ehdotus lisää välilyönnin) ja alkukirjain toisin päin
+ * (puhelin muuttaa alkukirjaimen isoksi, kun salasana on näkyvissä tekstikenttänä).
+ */
+export function passwordCandidates(input: string): string[] {
+  const nfc = input.normalize('NFC');
+  const trimmed = nfc.trim();
+  const first = trimmed.charAt(0);
+  const flippedFirst = first === first.toUpperCase() ? first.toLowerCase() : first.toUpperCase();
+  const flipped = trimmed ? flippedFirst + trimmed.slice(1) : '';
+  return [...new Set([input, nfc, trimmed, flipped])].filter(Boolean);
+}
+
 /** Käyttäjän salasanan tarkistus (kirjautuminen ja salasanan vaihto). */
 export async function verifyUserPassword(password: string, user: { passwordHash?: string | null; mustChangePassword?: boolean }): Promise<boolean> {
-  if (await verifyPassword(password, user.passwordHash)) return true;
+  const candidates = passwordCandidates(password);
+  for (const candidate of candidates) {
+    if (await verifyPassword(candidate, user.passwordHash)) return true;
+  }
   const temp = user.mustChangePassword ? normalizeTempPassword(password) : null;
-  return Boolean(temp && temp !== password && (await verifyPassword(temp, user.passwordHash)));
+  return Boolean(temp && !candidates.includes(temp) && (await verifyPassword(temp, user.passwordHash)));
 }
 
 /** Merkkijonojen vertailu vakioajassa (hätäavain). */

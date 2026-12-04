@@ -20,7 +20,7 @@ export const dynamic = 'force-dynamic';
 // NextAuthin virhekoodit (?error=), joista käyttäjälle kerrotaan selkokielellä.
 function errorMessage(code: string | undefined): string | null {
   if (!code || code === 'SessionRequired') return null;
-  if (code === 'CredentialsSignin') return 'Sähköposti tai salasana on väärin.';
+  if (code === 'CredentialsSignin') return 'Sähköposti tai salasana on väärin. Jos vaihdoit juuri salasanan, kirjoita uusi salasana itse: puhelin voi täyttää vanhan.';
   if (code === LOGIN_LOCKED_ERROR) return LOGIN_LOCKED_MESSAGE;
   if (code === 'AccessDenied') return 'Google-kirjautuminen on vain omistajille. Kirjaudu sähköpostilla ja salasanalla.';
   return 'Kirjautuminen ei onnistunut. Yritä uudelleen.';

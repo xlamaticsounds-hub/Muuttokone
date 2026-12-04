@@ -322,23 +322,27 @@ describe('keikkojen automaattinen jako', () => {
 });
 
 describe('oma salasana', () => {
-  it('väliaikaisen vaihto vaatii nykyisen ja poistaa vaihtopakon', async () => {
+  it('väliaikaisen vaihto ei kysy nykyistä uudelleen ja poistaa vaihtopakon', async () => {
     as('owner@example.com');
     const created = await createUser({ email: 'leader@example.com', name: 'Leader', role: 'CREW_LEAD', teamId: 'tampere' });
     const temp = created.success ? created.tempPassword! : '';
     as('leader@example.com');
-    expect((await changeOwnPassword({ current: 'väärä', next: 'uusi hyvä salasana', confirm: 'uusi hyvä salasana' })).success).toBe(false);
-    expect((await changeOwnPassword({ current: temp, next: 'uusi hyvä salasana', confirm: 'eri salasana tässä' })).success).toBe(false);
-    // Puhelimen isolla alkukirjaimella kirjoittama väliaikainen kelpaa nykyiseksi
-    expect((await changeOwnPassword({ current: temp.toUpperCase(), next: 'uusi hyvä salasana', confirm: 'uusi hyvä salasana' })).success).toBe(true);
-    as('owner@example.com');
-    const again = await resetUserPassword(mocks.state.users.find((u) => u.email === 'leader@example.com')!.id);
-    const temp2 = again.success ? again.tempPassword! : '';
-    as('leader@example.com');
-    expect((await changeOwnPassword({ current: temp2, next: 'uusi hyvä salasana', confirm: 'uusi hyvä salasana' })).success).toBe(true);
-    const row = mocks.state.users.find((u) => u.email === 'leader@example.com')!;
+    expect((await changeOwnPassword({ next: 'uusi hyvä salasana', confirm: 'eri salasana tässä' })).success).toBe(false);
+    expect((await changeOwnPassword({ next: temp, confirm: temp })).success).toBe(false);
+    // Vaihtopakossa kirjautuminen väliaikaisella on jo todistanut sen: nykyistä ei tarvita
+    expect((await changeOwnPassword({ next: 'uusi hyvä salasana', confirm: 'uusi hyvä salasana' })).success).toBe(true);
+    let row = mocks.state.users.find((u) => u.email === 'leader@example.com')!;
     expect(row.mustChangePassword).toBe(false);
-    expect(await verifyPassword('uusi hyvä salasana', row.passwordHash)).toBe(true);
+    // Vaihtopakon jälkeen nykyinen vaaditaan taas
+    expect((await changeOwnPassword({ current: 'väärä', next: 'kolmas hyvä salasana', confirm: 'kolmas hyvä salasana' })).success).toBe(false);
+    as('owner@example.com');
+    const again = await resetUserPassword(row.id);
+    expect(again.success).toBe(true);
+    as('leader@example.com');
+    expect((await changeOwnPassword({ next: 'toinen hyvä salasana', confirm: 'toinen hyvä salasana' })).success).toBe(true);
+    row = mocks.state.users.find((u) => u.email === 'leader@example.com')!;
+    expect(row.mustChangePassword).toBe(false);
+    expect(await verifyPassword('toinen hyvä salasana', row.passwordHash)).toBe(true);
   });
 
   it('palvelimen asetusten omistaja ilman riviä saa rivin asettaessaan salasanan', async () => {

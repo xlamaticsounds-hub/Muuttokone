@@ -27,7 +27,13 @@ export default async function SalasanaPage() {
           Kirjauduit yhteisellä hätäavaimella tai Googlella. Oman salasanan jälkeen voit kirjautua omalla sähköpostillasi ja salasanallasi.
         </p>
       )}
-      <PasswordForm requireCurrent={hasPassword} minLength={MIN_PASSWORD_LENGTH} homeHref={homePath(actor.role)} />
+      {/* Väliaikaisella kirjautunut ei kirjoita sitä uudelleen (user-actions.ts: changeOwnPassword) */}
+      <PasswordForm
+        email={actor.email}
+        requireCurrent={hasPassword && !user?.mustChangePassword}
+        minLength={MIN_PASSWORD_LENGTH}
+        homeHref={homePath(actor.role)}
+      />
     </div>
   );
 }

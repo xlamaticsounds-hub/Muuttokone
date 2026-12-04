@@ -34,7 +34,7 @@ export default function LoginForm({
         setError(
           result?.error === LOGIN_LOCKED_ERROR
             ? LOGIN_LOCKED_MESSAGE
-            : 'Sähköposti tai salasana on väärin. Monen väärän yrityksen jälkeen kirjautuminen estetään 15 minuutiksi.',
+            : 'Sähköposti tai salasana on väärin. Jos vaihdoit juuri salasanan, kirjoita uusi salasana itse: puhelin voi täyttää vanhan. Monen väärän yrityksen jälkeen kirjautuminen estetään 15 minuutiksi.',
         );
         setPassword('');
         setPending(false);
@@ -63,6 +63,7 @@ export default function LoginForm({
           </label>
           <input
             id="email"
+            name="username"
             type="email"
             inputMode="email"
             autoComplete="username"
@@ -82,6 +83,7 @@ export default function LoginForm({
           <div className="relative">
             <input
               id="password"
+              name="password"
               type={showPassword ? 'text' : 'password'}
               autoComplete="current-password"
               // Näkyvissä salasana on tekstikenttä: ilman näitä puhelin muuttaa alkukirjaimen isoksi

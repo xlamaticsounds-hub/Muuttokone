@@ -40,6 +40,19 @@ export const LOGIN_LOCKED_ERROR = 'LoginLocked';
 export const LOGIN_LOCKED_MESSAGE =
   'Liian monta väärää yritystä. Kirjautuminen on estetty 15 minuutiksi, tai pyydä omistajalta uusi väliaikainen salasana (se avaa eston heti).';
 
+/** Epäonnistuneen kirjautumisen syy lokissa (server/login.ts) ja käyttäjähallinnassa. */
+export type LoginFailureReason = 'no_user' | 'inactive' | 'no_password' | 'wrong_password' | 'locked' | 'db_error';
+export const LOGIN_FAILURE_LABELS: Record<LoginFailureReason, string> = {
+  no_user: 'tuntematon sähköposti',
+  inactive: 'käyttäjä poistettu käytöstä',
+  no_password: 'käyttäjällä ei ole salasanaa',
+  wrong_password: 'väärä salasana',
+  locked: 'estetty liian monen yrityksen takia',
+  db_error: 'tietokanta ei vastannut',
+};
+export const loginFailureLabel = (reason: unknown): string =>
+  typeof reason === 'string' && reason in LOGIN_FAILURE_LABELS ? LOGIN_FAILURE_LABELS[reason as LoginFailureReason] : 'syy tuntematon';
+
 /** Kirjautumissivu, jolta palataan annetulle hallinnan sivulle. */
 export function loginUrl(callbackPath: string): string {
   return `${LOGIN_PATH}?callbackUrl=${encodeURIComponent(callbackPath)}`;

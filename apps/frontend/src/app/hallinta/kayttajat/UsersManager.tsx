@@ -20,7 +20,16 @@ export type UserDto = {
   isSelf: boolean;
   /** Palvelimen asetuksissa määritelty omistaja: ei poisteta (vain käytöstä poisto) */
   envOwner: boolean;
+  /** Viimeisin epäonnistunut kirjautuminen (7 pv) syineen, lokista */
+  lastFailure: { at: string; reason: string } | null;
+  /** Liian monta väärää yritystä juuri nyt: "Uusi salasana" avaa eston */
+  locked: boolean;
+  /** Milloin salasana viimeksi annettiin (omistaja) tai vaihdettiin (käyttäjä) */
+  passwordEvent: { at: string; kind: 'reset' | 'changed' } | null;
 };
+
+const formatTime = (iso: string) =>
+  new Date(iso).toLocaleString('fi-FI', { timeZone: 'Europe/Helsinki', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' });
 
 type Team = { id: string; name: string };
 
@@ -132,15 +141,15 @@ function UserForm({
 
 /** Väliaikainen salasana näytetään vain kerran: omistaja välittää sen käyttäjälle. */
 function TempPasswordNotice({ email, password, onClose }: { email: string; password: string; onClose: () => void }) {
-  const [copied, setCopied] = useState(false);
-  const loginUrl = typeof window !== 'undefined' ? `${window.location.origin}/hallinta` : '/hallinta';
-  const text = `Muuttokoneen hallinta: ${loginUrl}\nSähköposti: ${email}\nVäliaikainen salasana: ${password}\nVaihda salasana ensimmäisellä kirjautumisella.`;
-  const copy = async () => {
+  const [copied, setCopied] = useState<'message' | 'password' | null>(null);
+  const loginUrl = typeof window !== 'undefined' ? `${window.location.origin}/kirjaudu` : '/kirjaudu';
+  const text = `Muuttokoneen hallinta: ${loginUrl}\nSähköposti: ${email}\nVäliaikainen salasana: ${password}\nKirjoita salasana itse (älä anna puhelimen täyttää vanhaa) ja vaihda se heti kirjautumisen jälkeen.`;
+  const copy = async (what: 'message' | 'password') => {
     try {
-      await navigator.clipboard.writeText(text);
-      setCopied(true);
+      await navigator.clipboard.writeText(what === 'message' ? text : password);
+      setCopied(what);
     } catch {
-      setCopied(false);
+      setCopied(null);
     }
   };
   return (
@@ -149,10 +158,16 @@ function TempPasswordNotice({ email, password, onClose }: { email: string; passw
       <p className="mt-2 select-all rounded-md bg-white px-3 py-2 font-mono text-lg tracking-wider text-gray-900 dark:bg-gray-900 dark:text-white">{password}</p>
       <p className="mt-2">Lähetä tunnukset käyttäjälle esim. tekstiviestillä. Salasanaa ei näytetä uudelleen; tarvittaessa anna uusi.</p>
       <div className="mt-3 flex flex-wrap gap-2">
-        <button type="button" onClick={copy} className={secondaryButton}>
+        <button type="button" onClick={() => copy('message')} className={secondaryButton}>
           <span className="inline-flex items-center gap-2">
             <Copy className="h-4 w-4" />
-            {copied ? 'Kopioitu' : 'Kopioi viesti'}
+            {copied === 'message' ? 'Kopioitu' : 'Kopioi viesti'}
+          </span>
+        </button>
+        <button type="button" onClick={() => copy('password')} className={secondaryButton}>
+          <span className="inline-flex items-center gap-2">
+            <Copy className="h-4 w-4" />
+            {copied === 'password' ? 'Kopioitu' : 'Kopioi pelkkä salasana'}
           </span>
         </button>
         <button type="button" onClick={onClose} className={secondaryButton}>
@@ -261,7 +276,20 @@ export default function UsersManager({ users, teams }: { users: UserDto[]; teams
                       {formatLogin(u.lastLoginAt)}
                       {u.mustChangePassword && u.hasPassword ? ' · väliaikainen salasana' : ''}
                       {!u.hasPassword ? ' · ei omaa salasanaa' : ''}
+                      {u.passwordEvent
+                        ? ` · ${u.passwordEvent.kind === 'reset' ? 'väliaikainen salasana annettu' : 'salasana vaihdettu'} ${formatTime(u.passwordEvent.at)}`
+                        : ''}
                     </p>
+                    {u.locked && (
+                      <p className="text-xs font-semibold text-red-700 dark:text-red-300">
+                        Kirjautuminen estetty liian monen väärän yrityksen takia. &quot;Uusi salasana&quot; avaa eston heti.
+                      </p>
+                    )}
+                    {!u.locked && u.lastFailure && (
+                      <p className="text-xs text-amber-700 dark:text-amber-300">
+                        Epäonnistunut kirjautuminen {formatTime(u.lastFailure.at)}: {u.lastFailure.reason}
+                      </p>
+                    )}
                   </div>
                   <div className="flex flex-wrap gap-2">
                     <button type="button" onClick={() => setEditing(u.id)} disabled={busy === u.id} className={secondaryButton} title="Muokkaa">

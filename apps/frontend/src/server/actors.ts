@@ -2,7 +2,7 @@
 // Erillään server/access.ts:stä, jotta server/auth.ts voi käyttää tätä ilman kehäriippuvuutta.
 
 import { prisma } from '@/server/db';
-import { isRole, type Actor } from '@/lib/access';
+import { isRole, loginFailureLabel, type Actor } from '@/lib/access';
 
 // Aiemmin kovakoodattu sallittujen lista (auth.ts + proxy.ts) ja ALLOWED_EMAILS. Nämä ovat lukkiutumisvara:
 // jos käyttäjäriviä ei ole (tai kanta ei vastaa), osoite pääsee sisään omistajana hätäavaimella.
@@ -113,7 +113,9 @@ export async function recordLogin(email: string, ok: boolean, data?: Record<stri
         entityType: 'User',
         entityId: normalized,
         action: ok ? 'auth.login' : LOGIN_FAILED,
-        message: ok ? `Kirjautuminen: ${normalized}` : `Epäonnistunut kirjautuminen: ${normalized}`,
+        message: ok
+          ? `Kirjautuminen: ${normalized}`
+          : `Epäonnistunut kirjautuminen: ${normalized}${data?.reason ? ` (${loginFailureLabel(data.reason)})` : ''}`,
         actorId: ok ? normalized : null,
         data: data as any,
       },
