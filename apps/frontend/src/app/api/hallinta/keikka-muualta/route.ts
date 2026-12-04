@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getAdminSession } from '@/server/access';
 import { scopeTeamId } from '@/lib/access';
 import { createExternalLead, readImagesFromForm } from '@/server/external-lead';
+import { isLeadUpdateAiConfigured, updateLeadFromMaterial } from '@/server/lead-update';
 import { normalizeExternalLeadInput } from '@/lib/external-lead';
 import { toHelsinkiDateInput } from '@/lib/helsinki-time';
 
@@ -33,6 +34,12 @@ export async function POST(req: NextRequest) {
       session.user.email,
       scopeTeamId(session.actor),
     );
+    // Tallennettiin painamatta "Lue keskustelu": tekoäly täyttää tyhjiksi jääneet kentät kuvista ja
+    // muistiinpanoista (osoitteet, kerrokset, tavarat ...). Käsin kirjoitettua ei korvata.
+    const material = { text: input.value.conversationNotes, images: images.images };
+    if (!input.value.summary && (material.images.length > 0 || material.text?.trim()) && isLeadUpdateAiConfigured()) {
+      await updateLeadFromMaterial(leadId, material, { fillOnly: true, actor: session.user.email, origin: 'creation' });
+    }
     return NextResponse.json({ success: true, leadId, warning: attachmentError });
   } catch (error) {
     console.error('[keikka-muualta] keikan luonti epäonnistui', error);

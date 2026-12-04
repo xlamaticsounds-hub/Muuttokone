@@ -146,6 +146,8 @@ export function todoBadge(type: string): string | null {
       return '💶 Maksua ei ole tullut';
     case 'payment_needs_completion':
       return '💶 Maksu tullut — merkitse Tehdyksi';
+    case 'details_updated':
+      return '📝 Asiakas tarkensi tietoja';
     default:
       return null;
   }

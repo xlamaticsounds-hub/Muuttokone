@@ -20,13 +20,18 @@ import {
   parseUkkoPayment,
   pickLeadForEmail,
 } from '@/lib/mail-rules';
-import { COMPLETED_STATUSES, LEAD_STATUS_LABELS } from '@/lib/lead-status';
+import { COMPLETED_STATUSES, INACTIVE_JOB_STATUSES, LEAD_STATUS_LABELS } from '@/lib/lead-status';
+import { stripQuotedReply } from '@/lib/lead-update';
+import { updateLeadFromMaterial } from '@/server/lead-update';
 
 /**
  * AI lukee sekä tarjous@- että info@-postilaatikon (saapuneet + lähetetyt), kohdistaa viestit
  * liideihin ja
  *  - kirjaa ukko.fi-maksuilmoitukset (liidi -> Maksettu),
- *  - päivittää liidin tilaa asiakkaan/oman viestin perusteella (tarjous lähetetty, voitettu, hävitty).
+ *  - päivittää liidin tilaa asiakkaan/oman viestin perusteella (tarjous lähetetty, voitettu, hävitty),
+ *  - päivittää liidin tiedot, kun asiakas tarkentaa niitä sähköpostissa (osoitteet, tavarat, kerrokset ...):
+ *    samaan liidiin, uutta ei luoda (server/lead-update.ts). Tämä tehdään myös suggest-tilassa, koska se
+ *    ei muuta tilaa eikä päivää; muutokset näkyvät huomiona ja liidin lokissa vanhoine arvoineen.
  *
  * AI_MAIL_MODE=suggest (oletus): mitään ei muuteta, vaan muutokset kirjataan AiTodo-ehdotuksiksi
  * hallintapaneelin etusivulle. AI_MAIL_MODE=apply: varmat muutokset tehdään suoraan, epävarmat
@@ -278,6 +283,35 @@ async function findLeadForAddresses(addresses: string[]): Promise<LeadWithContac
   return pickLeadForEmail(leads);
 }
 
+const MIN_DETAIL_TEXT = 15;
+
+/** Asiakkaan tarkennukset liidille (vain avoimet ja vahvistetut keikat). Ei heitä. */
+async function updateDetailsFromCustomerMail(mail: RawMail, lead: LeadWithContact): Promise<void> {
+  if (INACTIVE_JOB_STATUSES.includes(lead.status)) return;
+  const body = stripQuotedReply(mail.text);
+  if (body.length < MIN_DETAIL_TEXT) return;
+  try {
+    const result = await updateLeadFromMaterial(lead.id, { text: `Aihe: ${mail.subject}\n\n${body}` }, { actor: 'ai-mail', origin: 'email' });
+    if (!result.ok || (result.changes.length === 0 && result.warnings.length === 0)) return;
+    await createTodo({
+      leadId: lead.id,
+      type: 'details_updated',
+      priority: result.warnings.length > 0 ? 1 : 2,
+      title: `${fullName(lead.contact)} tarkensi tietoja sähköpostissa`,
+      reason: [
+        result.changes.length ? `Päivitetty liidille: ${result.changes.join('; ')}.` : '',
+        result.warnings.length ? `Tarkista: ${result.warnings.join(' ')}` : '',
+      ]
+        .filter(Boolean)
+        .join(' '),
+      sourceMessageId: mail.messageId,
+      dedupeKey: `details_updated:${lead.id}:${mail.messageId}`,
+    });
+  } catch (error) {
+    console.error('[mail-ingest] tietojen päivitys sähköpostista epäonnistui', error);
+  }
+}
+
 async function handleCustomerMail(mail: RawMail, mode: IngestMode): Promise<ProcessResult> {
   const outbound = mail.folder === 'sent';
   if (!outbound && isAutomatedSender(mail.from)) return { kind: 'other', leadId: null, analysis: null, outcome: 'none' };
@@ -286,6 +320,7 @@ async function handleCustomerMail(mail: RawMail, mode: IngestMode): Promise<Proc
   if (!lead) return { kind: 'other', leadId: null, analysis: null, outcome: 'none' };
 
   const kind = outbound ? 'customer_outbound' : 'customer_inbound';
+  if (!outbound) await updateDetailsFromCustomerMail(mail, lead);
   // Meidän lähettämä viesti voi muuttaa tilaa vain tarjousvaiheessa (esim. käsin kirjoitettu tarjous).
   // Muulloin (varausvahvistus, kuitti, jatkokeskustelu) tekoälyä ei tarvita — eikä se saa tulkita
   // järjestelmän omia viestejä uusiksi tarjouksiksi. Viesti kirjataan silti: se kertoo että vastattu.
