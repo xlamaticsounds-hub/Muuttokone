@@ -78,11 +78,14 @@ export default async function PartioPage({ searchParams }: { searchParams: Promi
     const workerName = new Map(workerRows.map((w) => [w.id, w.name]));
 
     jobs = leadRows.filter((l) => l.requestedDate && dateToKey(l.requestedDate) >= todayKey).map(toCrewJob);
-    startOptions = leadRows.map((l) => ({
-      id: l.id,
-      label: leadOptionLabel(l),
-      today: Boolean(l.requestedDate && dateToKey(l.requestedDate) === todayKey),
-    }));
+    // Aloitettavaksi vain tämän päivän ja tulevat keikat: menneet (esim. eilinen) eivät näy listassa
+    startOptions = leadRows
+      .filter((l) => l.requestedDate && dateToKey(l.requestedDate) >= todayKey)
+      .map((l) => ({
+        id: l.id,
+        label: leadOptionLabel(l),
+        today: dateToKey(l.requestedDate!) === todayKey,
+      }));
 
     // Leimojen keikat nimiä varten (myös vanhemmat kuin valintalistan keikat)
     const entryLeadIds = [...new Set([...runningRows, ...summaryRows].map((e) => e.leadId).filter((id): id is string => Boolean(id)))];
@@ -194,7 +197,7 @@ export default async function PartioPage({ searchParams }: { searchParams: Promi
         </div>
       )}
 
-      <PartioClock running={running} startOptions={startOptions} workers={activeWorkers} workerNames={workerNames} serverNow={now.toISOString()} />
+      <PartioClock teamId={teamId} running={running} startOptions={startOptions} workers={activeWorkers} workerNames={workerNames} serverNow={now.toISOString()} />
 
       <section className="space-y-3">
         <h2 className={heading}>Tänään</h2>
@@ -233,6 +236,7 @@ export default async function PartioPage({ searchParams }: { searchParams: Promi
         teamWeek={teamWeek}
         teamMonth={teamMonth}
         canEditAll={actor.role !== 'CREW_LEAD'}
+        teamId={teamId}
       />
 
       {isAdminRole(actor.role) && (

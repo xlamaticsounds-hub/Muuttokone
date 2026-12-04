@@ -3,10 +3,10 @@
 import { revalidatePath } from 'next/cache';
 import { prisma } from '@/server/db';
 import { createLog } from '@/server/repo/logs';
-import { getActor, getAdminSession, getOwnerSession } from '@/server/access';
+import { getActor, getAdminSession, getAnySession, getOwnerSession } from '@/server/access';
 import { clearFailedLogins, findUserByEmail, isEnvOwner, normalizeEmail } from '@/server/actors';
 import { generateTempPassword, hashPassword, passwordProblem, verifyPassword, verifyUserPassword } from '@/server/password';
-import { CREW_HOME, USERS_PATH, canAccessTeam, isRole, roleNeedsTeam, ROLE_LABELS, type Role } from '@/lib/access';
+import { CREW_HOME, USERS_PATH, canAccessTeam, isRole, roleNeedsTeam, scopeTeamId, ROLE_LABELS, type Role } from '@/lib/access';
 import { isTeamId, teamLabel } from '@/lib/teams';
 
 // Käyttäjähallinta (vain omistajat), oma salasana (kaikki) ja tiimien työntekijät (omistaja + oman tiimin
@@ -277,6 +277,43 @@ export async function addWorker(teamId: string, name: string): Promise<UserActio
     return { success: true };
   } catch (error) {
     console.error('[user-actions] addWorker epäonnistui', error);
+    return { success: false, message: 'Lisäys epäonnistui. Yritä uudelleen.' };
+  }
+}
+
+export type AddTeamWorkerResult = { success: true; worker: { id: string; name: string } } | { success: false; message: string };
+
+/** "matti meikäläinen" -> "Matti Meikäläinen" (vain alkukirjaimet, muuta ei muuteta). */
+const capitalizeName = (value: string) => value.replace(/(^|[\s-])(\p{L})/gu, (_m, sep: string, ch: string) => sep + ch.toUpperCase());
+
+/**
+ * Partionjohtaja lisää henkilön leimausta tehdessään ("Ketkä ovat mukana" -> Lisää henkilö): etu- ja sukunimi.
+ * Partionjohtaja ja aluevastaava lisäävät aina omaan tiimiinsä, omistaja partiosivulla valittuun tiimiin.
+ * Samanniminen palautetaan (ja otetaan takaisin käyttöön) eikä tuplata.
+ */
+export async function addTeamWorker(input: { teamId: string; firstName: string; lastName: string }): Promise<AddTeamWorkerResult> {
+  const session = await getAnySession();
+  if (!session) return { success: false, message: 'Kirjaudu sisään.' };
+  const teamId = scopeTeamId(session.actor) ?? input.teamId;
+  if (!isTeamId(teamId) || !canAccessTeam(session.actor, teamId)) return { success: false, message: 'Ei oikeuksia.' };
+  const first = capitalizeName(cleanName(input.firstName));
+  const last = capitalizeName(cleanName(input.lastName));
+  if (!first || !last) return { success: false, message: 'Anna etu- ja sukunimi.' };
+  const name = cleanName(`${first} ${last}`);
+  try {
+    const teamWorkers = await prisma.worker.findMany({ where: { teamId } });
+    const existing = teamWorkers.find((w) => w.name.toLowerCase() === name.toLowerCase());
+    if (existing) {
+      if (!existing.active) await prisma.worker.update({ where: { id: existing.id }, data: { active: true } });
+      refreshUsers();
+      return { success: true, worker: { id: existing.id, name: existing.name } };
+    }
+    const worker = await prisma.worker.create({ data: { teamId, name, active: true } });
+    await log('worker.create', worker.id, `Työntekijä lisätty partiosivulla: ${name} (${teamLabel(teamId)})`, session.user.email);
+    refreshUsers();
+    return { success: true, worker: { id: worker.id, name } };
+  } catch (error) {
+    console.error('[user-actions] addTeamWorker epäonnistui', error);
     return { success: false, message: 'Lisäys epäonnistui. Yritä uudelleen.' };
   }
 }

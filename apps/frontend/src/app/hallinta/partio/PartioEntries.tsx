@@ -8,6 +8,7 @@ import { formatClock, formatDuration, formatEntryDate, formatHours, toHelsinkiDa
 import { cardClass, dangerButton, inputClass, labelClass, primaryButton, secondaryButton, textareaClass } from '../form-styles';
 import type { CrewEntryDto, CrewWorker, WorkerHoursDto } from './dto';
 import { CREW_EDIT_DAYS } from '@/lib/access';
+import AddWorkerInline from './AddWorkerInline';
 
 
 
@@ -36,7 +37,7 @@ function HoursTable({ title, rows, team }: { title: string; rows: WorkerHoursDto
   );
 }
 
-function EntryEditor({ entry, workers, onDone }: { entry: CrewEntryDto; workers: CrewWorker[]; onDone: () => void }) {
+function EntryEditor({ entry, workers, teamId, onDone }: { entry: CrewEntryDto; workers: CrewWorker[]; teamId: string; onDone: () => void }) {
   const router = useRouter();
   const [startedAt, setStartedAt] = useState(toHelsinkiDateTimeInput(new Date(entry.startedAt)));
   const [endedAt, setEndedAt] = useState(entry.endedAt ? toHelsinkiDateTimeInput(new Date(entry.endedAt)) : '');
@@ -45,8 +46,12 @@ function EntryEditor({ entry, workers, onDone }: { entry: CrewEntryDto; workers:
   const [notes, setNotes] = useState(entry.notes ?? '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // Leimalla jo olleet näkyvät, vaikka heidät olisi poistettu käytöstä
-  const selectable = workers.filter((w) => w.active || entry.workerIds.includes(w.id));
+  const [added, setAdded] = useState<CrewWorker[]>([]);
+  // Leimalla jo olleet näkyvät, vaikka heidät olisi poistettu käytöstä; juuri lisätyt heti
+  const selectable = [
+    ...workers.filter((w) => w.active || entry.workerIds.includes(w.id)),
+    ...added.filter((a) => !workers.some((w) => w.id === a.id)),
+  ];
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -87,8 +92,7 @@ function EntryEditor({ entry, workers, onDone }: { entry: CrewEntryDto; workers:
           <input type="number" min={0} max={600} step={5} value={breakMinutes} onChange={(e) => setBreakMinutes(Number(e.target.value) || 0)} className={inputClass} />
         </label>
       </div>
-      {selectable.length > 0 && (
-        <fieldset>
+      <fieldset>
           <legend className={labelClass}>Mukana</legend>
           <div className="mt-2 flex flex-wrap gap-2">
             {selectable.map((w) => {
@@ -107,9 +111,16 @@ function EntryEditor({ entry, workers, onDone }: { entry: CrewEntryDto; workers:
                 </button>
               );
             })}
+            <AddWorkerInline
+              teamId={teamId}
+              disabled={busy}
+              onAdded={(worker) => {
+                setAdded((prev) => [...prev, worker]);
+                setChosen((prev) => (prev.includes(worker.id) ? prev : [...prev, worker.id]));
+              }}
+            />
           </div>
         </fieldset>
-      )}
       <label className="block">
         <span className={labelClass}>Lisätiedot</span>
         <textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={2} className={textareaClass} />
@@ -136,7 +147,9 @@ export default function PartioEntries({
   teamWeek,
   teamMonth,
   canEditAll,
+  teamId,
 }: {
+  teamId: string;
   entries: CrewEntryDto[];
   workers: CrewWorker[];
   weekHours: WorkerHoursDto[];
@@ -182,7 +195,7 @@ export default function PartioEntries({
               return (
                 <li key={entry.id} className="py-3">
                   {editing === entry.id ? (
-                    <EntryEditor entry={entry} workers={workers} onDone={() => setEditing(null)} />
+                    <EntryEditor entry={entry} workers={workers} teamId={teamId} onDone={() => setEditing(null)} />
                   ) : (
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div className="min-w-0">

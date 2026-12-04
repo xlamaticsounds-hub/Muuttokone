@@ -128,7 +128,7 @@ const { saveDiscountCode } = await import('./discount-code-actions');
 const { setLeadTeam, autoAssignUnassignedLeads } = await import('./team-actions');
 const { startTimeEntry, stopTimeEntry, saveTimeEntry, deleteTimeEntry } = await import('./time-actions');
 const { setBoxRentalStatus, adjustBoxStock } = await import('./box-rental-actions');
-const { createUser, setUserActive, deleteUser, changeOwnPassword, addWorker, resetUserPassword } = await import('./user-actions');
+const { createUser, setUserActive, deleteUser, changeOwnPassword, addWorker, addTeamWorker, resetUserPassword } = await import('./user-actions');
 const { resolveActor, recordLogin, tooManyFailedLogins } = await import('./actors');
 const { verifyPassword } = await import('./password');
 
@@ -218,6 +218,24 @@ describe('partionjohtaja', () => {
     expect(created).toMatchObject({ teamId: 'tampere', workerIds: ['w_tre'], crewSize: 1, createdBy: 'crew@example.com' });
   });
 
+  it('lisää henkilön etu- ja sukunimellä omaan tiimiinsä ja voi valita hänet heti', async () => {
+    const added = await addTeamWorker({ teamId: 'helsinki', firstName: ' matti ', lastName: 'meikäläinen-virtanen' });
+    // Partionjohtaja lisää aina omaan tiimiinsä, vaikka pyyntö koskisi toista
+    expect(added).toEqual({ success: true, worker: { id: expect.any(String), name: 'Matti Meikäläinen-Virtanen' } });
+    const id = added.success ? added.worker.id : '';
+    expect(mocks.state.workers.find((w) => w.id === id)).toMatchObject({ teamId: 'tampere', active: true });
+    // Sama nimi ei tuplaannu (myös käytöstä poistettu palautetaan)
+    mocks.state.workers.find((w) => w.id === id)!.active = false;
+    expect(await addTeamWorker({ teamId: 'tampere', firstName: 'Matti', lastName: 'Meikäläinen-virtanen' })).toEqual({ success: true, worker: { id, name: 'Matti Meikäläinen-Virtanen' } });
+    expect(mocks.state.workers.filter((w) => w.name === 'Matti Meikäläinen-Virtanen')).toHaveLength(1);
+    expect(mocks.state.workers.find((w) => w.id === id)!.active).toBe(true);
+    // Molemmat nimet pakollisia
+    expect((await addTeamWorker({ teamId: 'tampere', firstName: 'Matti', lastName: ' ' })).success).toBe(false);
+    mocks.state.entries = mocks.state.entries.filter((e) => e.id !== 'e_tre');
+    expect((await startTimeEntry({ leadId: 'lead_tre', workerIds: ['w_tre', id] })).success).toBe(true);
+    expect(mocks.state.entries.at(-1)).toMatchObject({ workerIds: ['w_tre', id], crewSize: 2 });
+  });
+
   it('ei korjaa eikä poista yli viikon vanhaa leimaa', async () => {
     expect((await deleteTimeEntry('e_tre_old')).success).toBe(false);
     const old = mocks.state.entries.find((e) => e.id === 'e_tre_old')!;
@@ -257,6 +275,8 @@ describe('aluevastaava', () => {
   it('ylläpitää oman tiiminsä työntekijöitä', async () => {
     expect((await addWorker('tampere', 'Matti')).success).toBe(true);
     expect((await addWorker('helsinki', 'Matti')).success).toBe(false);
+    expect(await addTeamWorker({ teamId: 'helsinki', firstName: 'Liisa', lastName: 'Laine' })).toMatchObject({ success: true });
+    expect(mocks.state.workers.find((w) => w.name === 'Liisa Laine')!.teamId).toBe('tampere');
   });
 });
 

@@ -7,6 +7,7 @@ import { adjustBreak, startTimeEntry, stopTimeEntry, type TimeActionResult } fro
 import { DEFAULT_CREW_SIZE, formatClock, formatDuration, formatStopwatch, workedMinutes } from '@/lib/work-time';
 import { cardClass, inputClass, labelClass } from '../form-styles';
 import type { CrewEntryDto, CrewStartOption, CrewWorker } from './dto';
+import AddWorkerInline from './AddWorkerInline';
 
 const OTHER_JOB = '__other';
 
@@ -27,12 +28,14 @@ function useServerClock(serverNow: string, active: boolean) {
 
 // Partion leimaus: käynnissä olevat työt (sekuntikello, tauko, lopetus) ja uuden aloitus valituilla työntekijöillä.
 export default function PartioClock({
+  teamId,
   running,
   startOptions,
   workers,
   workerNames,
   serverNow,
 }: {
+  teamId: string;
   running: CrewEntryDto[];
   startOptions: CrewStartOption[];
   workers: CrewWorker[];
@@ -52,6 +55,9 @@ export default function PartioClock({
   const [crew, setCrew] = useState(DEFAULT_CREW_SIZE);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Juuri lisätyt henkilöt näkyvät heti, ennen kuin sivu on päivittynyt palvelimelta
+  const [added, setAdded] = useState<CrewWorker[]>([]);
+  const allWorkers = [...workers, ...added.filter((a) => !workers.some((w) => w.id === a.id))];
 
   const perform = async (action: () => Promise<TimeActionResult>) => {
     setBusy(true);
@@ -67,11 +73,16 @@ export default function PartioClock({
     }
   };
 
-  const hasWorkers = workers.length > 0;
+  const hasWorkers = allWorkers.length > 0;
   const jobChosen = selected === OTHER_JOB ? title.trim().length > 0 : selected !== '';
   const canStart = jobChosen && (!hasWorkers || chosen.length > 0);
 
   const toggle = (id: string) => setChosen((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  const onWorkerAdded = (worker: CrewWorker) => {
+    setAdded((prev) => [...prev, worker]);
+    setChosen((prev) => (prev.includes(worker.id) ? prev : [...prev, worker.id]));
+    router.refresh();
+  };
 
   const start = () =>
     perform(async () => {
@@ -146,7 +157,7 @@ export default function PartioClock({
               </optgroup>
             )}
             {otherOptions.length > 0 && (
-              <optgroup label="Muut päivät">
+              <optgroup label="Tulevat">
                 {otherOptions.map((o) => (
                   <option key={o.id} value={o.id}>
                     {o.label}
@@ -167,7 +178,7 @@ export default function PartioClock({
           <fieldset>
             <legend className={labelClass}>Ketkä ovat mukana</legend>
             <div className="mt-2 flex flex-wrap gap-2">
-              {workers.map((w) => {
+              {allWorkers.map((w) => {
                 const on = chosen.includes(w.id);
                 return (
                   <button
@@ -186,9 +197,11 @@ export default function PartioClock({
                   </button>
                 );
               })}
+              <AddWorkerInline teamId={teamId} onAdded={onWorkerAdded} disabled={busy} />
             </div>
           </fieldset>
         ) : (
+          <>
           <label className="block">
             <span className={labelClass}>Henkilöitä</span>
             <select value={crew} onChange={(e) => setCrew(Number(e.target.value))} className={inputClass}>
@@ -198,8 +211,10 @@ export default function PartioClock({
                 </option>
               ))}
             </select>
-            <span className="mt-1 block text-xs text-gray-500 dark:text-gray-400">Työntekijälista puuttuu: toimisto voi lisätä partion jäsenet, jolloin tunnit kirjautuvat nimillä.</span>
+            <span className="mt-1 block text-xs text-gray-500 dark:text-gray-400">Lisää mukana olevat nimillä, niin tunnit kirjautuvat henkilöittäin.</span>
           </label>
+          <AddWorkerInline teamId={teamId} onAdded={onWorkerAdded} disabled={busy} />
+          </>
         )}
         {error && <p className="text-sm font-medium text-red-600 dark:text-red-400">{error}</p>}
         <button
