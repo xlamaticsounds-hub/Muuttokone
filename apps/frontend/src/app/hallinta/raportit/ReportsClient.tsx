@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import type { PartnerReportTotals } from '@/lib/partner-report';
 import { formatEuro } from '@/lib/format';
 import { formatHelsinkiDate } from '@/lib/helsinki-time';
+import { downloadTextFile } from '@/lib/download-file';
 import {
   approveAndSendPartnerReport,
   createPartnerReport,
@@ -27,6 +28,7 @@ export type ReportRow = {
   sentAt: string | null;
   sentTo: string | null;
   sentCc: string | null;
+  sentAutomatically: boolean;
   html: string;
   csv: string;
   csvFilename: string;
@@ -51,17 +53,6 @@ function Feedback({ result }: { result: ReportActionResult | null }) {
       {result.message}
     </p>
   );
-}
-
-function downloadCsv(report: ReportRow) {
-  const url = URL.createObjectURL(new Blob([report.csv], { type: 'text/csv;charset=utf-8' }));
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = report.csvFilename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
 }
 
 function RecipientsForm({ settings }: { settings: PartnerSettingsRow }) {
@@ -97,7 +88,7 @@ function RecipientsForm({ settings }: { settings: PartnerSettingsRow }) {
             placeholder="esim. laskutus@kumppani.fi"
             className={inputClass}
           />
-          <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">Hyväksytty raportti lähetetään tänne.</p>
+          <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">Kuukausiraportti lähtee tänne automaattisesti kuun 1. päivänä.</p>
         </div>
         <div>
           <label htmlFor={`report-cc-${slug}`} className={labelClass}>Kopio meille</label>
@@ -159,8 +150,14 @@ function ReportCard({ report, recipient }: { report: ReportRow; recipient: Partn
             {report.partner} · {report.periodLabel}
           </p>
           <p className="text-sm text-gray-600 dark:text-gray-300">
-            {report.totals.count} {report.totals.count === 1 ? 'muutto' : 'muuttoa'} · myynti {formatEuro(report.totals.salesNet)} € alv 0 % ·{' '}
-            <strong>palkkio {formatEuro(report.totals.commission)} €</strong>
+            {report.totals.count === 0 ? (
+              'Ei toteutuneita muuttoja – ei palkkiota tältä kuukaudelta'
+            ) : (
+              <>
+                {report.totals.count} {report.totals.count === 1 ? 'muutto' : 'muuttoa'} · myynti {formatEuro(report.totals.salesNet)} € alv 0 % ·{' '}
+                <strong>palkkio {formatEuro(report.totals.commission)} €</strong>
+              </>
+            )}
           </p>
         </div>
         <span
@@ -179,7 +176,8 @@ function ReportCard({ report, recipient }: { report: ReportRow; recipient: Partn
         {report.previewSentAt && <li>Esikatselu lähetetty {dateFi(report.previewSentAt)} osoitteeseen {report.previewSentTo}</li>}
         {report.sentAt && (
           <li className="font-semibold text-green-700 dark:text-green-400">
-            Lähetetty {dateFi(report.sentAt)} osoitteeseen {report.sentTo}
+            Lähetetty {report.sentAutomatically ? 'automaattisesti ' : ''}
+            {dateFi(report.sentAt)} osoitteeseen {report.sentTo}
             {report.sentCc ? ` (kopio ${report.sentCc})` : ''}
           </li>
         )}
@@ -189,7 +187,15 @@ function ReportCard({ report, recipient }: { report: ReportRow; recipient: Partn
         <button type="button" onClick={() => setShowPreview((v) => !v)} className={secondaryButton}>
           {showPreview ? 'Piilota raportti' : 'Näytä raportti'}
         </button>
-        <button type="button" onClick={() => downloadCsv(report)} className={secondaryButton}>
+        <a
+          href={`/api/hallinta/raportit/${report.id}/pdf`}
+          target="_blank"
+          rel="noopener"
+          className={`${secondaryButton} inline-flex items-center justify-center`}
+        >
+          Avaa PDF
+        </a>
+        <button type="button" onClick={() => downloadTextFile(report.csv, report.csvFilename)} className={secondaryButton}>
           Lataa CSV
         </button>
         <button type="button" onClick={regenerate} disabled={busy} className={secondaryButton}>
@@ -238,8 +244,9 @@ export default function ReportsClient({
   return (
     <>
       <p className="text-sm text-gray-500 dark:text-gray-400">
-        Välityspalkkio toteutuneista muutoista. Raportti luodaan automaattisesti kuun 1. päivänä edelliselle kuukaudelle,
-        esikatselu tulee vain meille, ja kumppanille se lähtee vasta kun hyväksyt sen täältä.
+        Välityspalkkio toteutuneista muutoista. Edellisen kuukauden raportti lähtee kumppanille automaattisesti kuun 1.
+        päivänä (kopio meille). Jos kuun keikkoja on vielä merkitsemättä toteutuneiksi tai vastaanottaja puuttuu, raportti jää
+        tänne odottamaan hyväksyntää ja esikatselu syineen tulee meille. Käsin luotu raportti lähtee vasta kun hyväksyt sen.
       </p>
 
       {partners.length === 0 ? (

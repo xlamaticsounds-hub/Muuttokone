@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { buildPartnerReport, customerInitials, type PartnerReportLeadInput } from './partner-report';
-import { partnerReportCsv, partnerReportCsvFilename, partnerReportSubject, renderPartnerReportHtml } from './partner-report-render';
+import {
+  partnerReportCsv,
+  partnerReportCsvFilename,
+  partnerReportPdfFilename,
+  partnerReportSubject,
+  renderPartnerReportHtml,
+} from './partner-report-render';
 
 const KM = { partner: 'Kiinteistömaailma', office: null, agentName: null, commissionPercent: 5 };
 const KM_MANKKAA = { partner: 'Kiinteistömaailma', office: 'Mankkaa', agentName: 'Maija Välittäjä', commissionPercent: 5 };
@@ -131,8 +137,10 @@ describe('raportin sähköposti ja CSV', () => {
     expect(html).toContain('KIINTEISTOMAAILMA');
     expect(html).toContain('796,81 €');
     expect(html).toContain('1 000,00 €');
-    expect(html).toContain('Välityspalkkio yhteensä: <strong>39,84 €</strong>');
+    expect(html).toContain('Yhteensä (1 muutto)');
+    expect(html).toContain('alv 0 % · 5 % myynnistä');
     expect(html).toContain('Palkkio on 5 % lopullisesta hinnasta ilman arvonlisäveroa');
+    expect(html).toContain('liitteenä PDF-tiedostona ja CSV-tiedostona');
   });
 
   it('esikatselussa varoitus ja hyväksyntälinkki, varsinaisessa ei', () => {
@@ -149,13 +157,47 @@ describe('raportin sähköposti ja CSV', () => {
     expect(csv.charCodeAt(0)).toBe(0xfeff);
     expect(lines[0]).toContain('Muuttopäivä;Kirjattu toteutuneeksi;Koodi;Toimipaikka;Välittäjä;Asiakas;');
     expect(lines[1]).toBe('14.10.2026;15.10.2026;KIINTEISTOMAAILMA;;;P. P.;796,81;1000,00;5;39,84');
-    expect(lines[3]).toBe('Yhteensä lokakuu 2026;;;;;1 muuttoa;796,81;1000,00;;39,84');
+    expect(lines[2]).toBe(';;;;;;;;;');
+    expect(lines[3]).toBe('Yhteensä lokakuu 2026 (1 muutto);;;;;;796,81;1000,00;;39,84');
     expect(partnerReportCsvFilename(report)).toBe('muuttokone-valityspalkkio-kiinteistomaailma-2026-10.csv');
+    expect(partnerReportPdfFilename(report)).toBe('muuttokone-valityspalkkio-kiinteistomaailma-2026-10.pdf');
   });
 
-  it('tyhjä kuukausi: "ei muuttoja tällä jaksolla"', () => {
+  it('CSV: jokaisella rivillä yhtä monta saraketta', () => {
+    for (const line of csv.trimEnd().split('\r\n')) expect(line.split(';')).toHaveLength(10);
+  });
+
+  it('CSV: kaavaksi tulkittava teksti ei mene Exceliin kaavana', () => {
+    const tricky = buildPartnerReport({
+      partner: 'Kiinteistömaailma',
+      year: 2026,
+      month: 10,
+      leads: [lead({ id: 'kaava', discountPartner: 'Kiinteistömaailma', discountOffice: '=HYPERLINK("x")', discountAgentName: '+358 40' })],
+    });
+    const row = partnerReportCsv(tricky).split('\r\n')[1];
+    expect(row).toContain(';"\'=HYPERLINK(""x"")";');
+    expect(row).toContain(";'+358 40;");
+  });
+
+  describe('tyhjä kuukausi (ei myyntiä)', () => {
     const empty = buildPartnerReport({ partner: 'Kiinteistömaailma', year: 2026, month: 9, leads: [withContactInfo] });
-    expect(empty.totals.count).toBe(0);
-    expect(renderPartnerReportHtml(empty, null)).toContain('Ei toteutuneita muuttoja tällä jaksolla (syyskuu 2026)');
+    const emptyCsv = partnerReportCsv(empty);
+    const emptyLines = emptyCsv.trimEnd().split('\r\n');
+
+    it('sähköpostissa selkeä ilmoitus eikä tyhjää taulukkoa', () => {
+      expect(empty.totals.count).toBe(0);
+      const emptyHtml = renderPartnerReportHtml(empty, null);
+      expect(emptyHtml).toContain('Ei toteutuneita muuttoja');
+      expect(emptyHtml).toContain('Jaksolla syyskuu 2026 ei toteutunut yhtään Kiinteistömaailman alennuskoodilla tehtyä muuttoa');
+      expect(emptyHtml).not.toContain('Muuttopäivä'); // ei tyhjää taulukkoa
+    });
+
+    it('CSV: otsikko, ilmoitusrivi ja nollasummat samoissa sarakkeissa kuin normaalisti', () => {
+      expect(emptyCsv.charCodeAt(0)).toBe(0xfeff);
+      expect(emptyLines).toHaveLength(4);
+      for (const line of emptyLines) expect(line.split(';')).toHaveLength(10);
+      expect(emptyLines[1]).toBe('Ei toteutuneita muuttoja jaksolla syyskuu 2026 – välityspalkkiota ei kerry.;;;;;;;;;');
+      expect(emptyLines[3]).toBe('Yhteensä syyskuu 2026 (0 muuttoa);;;;;;0,00;0,00;;0,00');
+    });
   });
 });

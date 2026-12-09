@@ -6,6 +6,7 @@ import type { CodeActivityRow, CodeActivitySummary } from '@/lib/code-activity';
 import { formatDateInputFi } from '@/lib/partner-report-render';
 import { LEAD_STATUS_PILL_CLASSES } from '@/lib/lead-status';
 import { formatEuro } from '@/lib/format';
+import { downloadTextFile } from '@/lib/download-file';
 
 export type CodeOption = {
   id: string;
@@ -52,16 +53,7 @@ export default function CodeActivityClient({
 }) {
   const router = useRouter();
 
-  const downloadCsv = () => {
-    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = csvFilename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
-  };
+  const downloadCsv = () => downloadTextFile(csv, csvFilename);
 
   const columns: Column<Row>[] = [
     { header: 'Varaus tehty', cell: (r) => formatDateInputFi(r.createdDate) },

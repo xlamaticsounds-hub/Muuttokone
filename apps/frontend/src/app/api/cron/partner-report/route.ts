@@ -7,8 +7,9 @@ export const maxDuration = 120;
 /**
  * Ajastettu reitti (ks. repon juuren .github/workflows/partner-report-cron.yaml, joka kutsuu
  * tätä kuun 1. päivänä). Luo edellisen kalenterikuukauden välityspalkkioraportin jokaiselle
- * kumppanille ja lähettää esikatselun VAIN meille — kumppanille raportti lähtee vasta kun se
- * hyväksytään hallinnassa (/hallinta/raportit). Suojattu CRON_SECRET:illä.
+ * kumppanille ja lähettää sen kumppanille automaattisesti (kopio meille). Jos kuun keikkoja on
+ * merkitsemättä tai vastaanottaja puuttuu, raportti jää hyväksyttäväksi hallintaan
+ * (/hallinta/raportit) ja meille lähtee esikatselu syineen. Suojattu CRON_SECRET:illä.
  */
 export async function POST(req: NextRequest) {
   const secret = process.env.CRON_SECRET;

@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import { isCompletedStatus } from '@/lib/lead-status';
 import { prisma } from '@/server/db';
-import { listPartners, reportData } from '@/server/partner-reports';
+import { AUTO_SENT_BY, listPartners, reportData } from '@/server/partner-reports';
 import { previousHelsinkiMonth, toHelsinkiDateInput } from '@/lib/helsinki-time';
 import { partnerReportCsv, partnerReportCsvFilename, renderPartnerReportHtml } from '@/lib/partner-report-render';
 import { buildCodeActivity, codeActivityCsv, codeActivityCsvFilename } from '@/lib/code-activity';
@@ -54,6 +54,7 @@ async function loadMonthlyReports() {
       sentAt: report.sentAt?.toISOString() ?? null,
       sentTo: report.sentTo,
       sentCc: report.sentCc,
+      sentAutomatically: report.status === 'SENT' && report.approvedBy === AUTO_SENT_BY,
       html: renderPartnerReportHtml(data, null),
       csv: partnerReportCsv(data),
       csvFilename: partnerReportCsvFilename(data),

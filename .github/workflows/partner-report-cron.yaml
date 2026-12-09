@@ -1,8 +1,9 @@
 name: Partner Report Cron
 
-# Kuun 1. päivänä: edellisen kuukauden välityspalkkioraportti (esim. Kiinteistömaailma).
-# Esikatselu lähtee vain meille; kumppanille raportti lähetetään vasta kun se hyväksytään
-# hallinnassa (/hallinta/raportit). Vaatii samat repo-secretit kuin overdue-invoices-cron.yaml:
+# Kuun 1. päivänä: edellisen kuukauden välityspalkkioraportti (esim. Kiinteistömaailma) lähtee
+# kumppanille automaattisesti, kopio meille. Jos kuun keikkoja on vielä merkitsemättä toteutuneiksi
+# tai vastaanottaja puuttuu, raportti jää hyväksyttäväksi hallintaan (/hallinta/raportit) ja meille
+# lähtee esikatselu syineen. Vaatii samat repo-secretit kuin overdue-invoices-cron.yaml:
 # APP_URL (esim. https://www.muuttokone.fi) ja CRON_SECRET.
 on:
   schedule:

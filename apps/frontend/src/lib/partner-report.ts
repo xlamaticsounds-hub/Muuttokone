@@ -101,6 +101,42 @@ function groupLabel(row: PartnerReportRow): string {
   return details ? `${row.code} (${details})` : row.code;
 }
 
+/** Varattu tai vahvistettu, mutta ei vielä merkitty toteutuneeksi. */
+export const UNFINISHED_STATUSES = ['SCHEDULED', 'WON'] as const;
+
+export type UnfinishedPartnerMove = { leadId: string; moveDate: string; customerName: string };
+
+/**
+ * Kumppanin koodilla tehdyt keikat, joiden muuttopäivä osuu kuukaudelle mutta joita ei ole vielä
+ * merkitty toteutuneiksi. Joukkomerkintä (bulk-completion-actions.ts) asettaa toteutumispäiväksi
+ * keikan päivän, joten jos raportti lähtisi ennen merkintää, muutto ei päätyisi mihinkään raporttiin
+ * — automaattinen lähetys odottaa siksi, kunnes näitä ei ole.
+ */
+export function unfinishedPartnerMoves(params: {
+  partner: string;
+  year: number;
+  month: number;
+  leads: Pick<PartnerReportLeadInput, 'id' | 'status' | 'requestedDate' | 'discountCode' | 'discountPartner' | 'discount' | 'contact'>[];
+}): UnfinishedPartnerMove[] {
+  const { start, end } = helsinkiMonthRange(params.year, params.month);
+  return params.leads
+    .filter(
+      (lead) =>
+        (UNFINISHED_STATUSES as readonly string[]).includes(lead.status) &&
+        Boolean(lead.discountCode) &&
+        partnerInfoOf(lead)?.partner === params.partner &&
+        lead.requestedDate instanceof Date &&
+        lead.requestedDate >= start &&
+        lead.requestedDate < end,
+    )
+    .map((lead) => ({
+      leadId: lead.id,
+      moveDate: toHelsinkiDateInput(lead.requestedDate!),
+      customerName: [lead.contact.firstName, lead.contact.lastName].filter(Boolean).join(' ') || '–',
+    }))
+    .sort((a, b) => a.moveDate.localeCompare(b.moveDate));
+}
+
 export function buildPartnerReport(params: {
   partner: string;
   year: number;

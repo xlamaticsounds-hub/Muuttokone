@@ -93,7 +93,12 @@ describe('generatePartnerReport', () => {
     expect(mail.cc).toBeUndefined();
     expect(mail.to).not.toContain('km.example'); // ei kumppanin osoitteeseen
     expect(mail.subject).toMatch(/^\[Esikatselu/);
-    expect(mail.attachments[0].filename).toBe('muuttokone-valityspalkkio-kiinteistomaailma-2026-10.csv');
+    expect(mail.attachments.map((a: { filename: string }) => a.filename)).toEqual([
+      'muuttokone-valityspalkkio-kiinteistomaailma-2026-10.pdf',
+      'muuttokone-valityspalkkio-kiinteistomaailma-2026-10.csv',
+    ]);
+    expect(mail.attachments[0].contentType).toBe('application/pdf');
+    expect(Buffer.from(mail.attachments[0].content).subarray(0, 5).toString('latin1')).toBe('%PDF-');
     expect(report.previewSentTo).toBe('info@muuttokone.example');
   });
 
@@ -166,14 +171,82 @@ describe('sendPartnerReport (hyväksyntä)', () => {
 });
 
 describe('runMonthlyPartnerReports + cron-reitti', () => {
-  it('kuun 1. päivänä edellinen kuukausi Suomen aikaa, ei kahta esikatselua samalle kuulle', async () => {
-    const now = new Date('2026-11-01T06:00:00Z');
+  const now = new Date('2026-11-01T06:00:00Z');
+  const unfinished = (overrides: Record<string, unknown>) => ({
+    ...completedLead,
+    id: 'lead_won',
+    status: 'WON',
+    completedAt: null,
+    finalPrice: null,
+    requestedDate: new Date('2026-10-31T00:00:00Z'), // kuun viimeinen päivä
+    contact: { firstName: 'Liisa', lastName: 'Virtanen' },
+    ...overrides,
+  });
+
+  it('kuun 1. päivänä edellinen kuukausi lähtee kumppanille automaattisesti, kopio meille — vain kerran', async () => {
     const first = await runMonthlyPartnerReports(now);
-    expect(first).toMatchObject({ year: 2026, month: 10, results: [{ partner: 'Kiinteistömaailma', status: 'created', moves: 1 }] });
+    expect(first).toMatchObject({
+      year: 2026,
+      month: 10,
+      results: [{ partner: 'Kiinteistömaailma', status: 'sent', moves: 1, sentTo: 'laskutus@km.example' }],
+    });
+    expect(mocks.sendMail).toHaveBeenCalledTimes(1);
+    const mail = mocks.sendMail.mock.calls[0][0];
+    expect(mail).toMatchObject({ to: 'laskutus@km.example', cc: 'info@muuttokone.example' });
+    expect(mail.subject).toBe('Muuttokone.fi – välityspalkkioraportti lokakuu 2026 (Kiinteistömaailma)');
+    expect(mail.html).not.toContain('Esikatselu');
+    expect(mocks.state.reports[0]).toMatchObject({ status: 'SENT', approvedBy: 'automaattinen' });
+    expect(mocks.state.leads.find((l) => l.id === 'lead_1')!.partnerReportId).toBe(mocks.state.reports[0].id);
+    expect(mocks.state.logs.map((l) => l.message)).toContain(
+      'Raportti Kiinteistömaailma lokakuu 2026 lähetetty automaattisesti osoitteeseen laskutus@km.example (kopio info@muuttokone.example)',
+    );
+
     const again = await runMonthlyPartnerReports(now);
     expect(again.results[0].status).toBe('exists');
     expect(mocks.sendMail).toHaveBeenCalledTimes(1);
-    expect(mocks.sendMail.mock.calls[0][0].to).toBe('info@muuttokone.example');
+  });
+
+  it('tyhjä kuukausi lähtee myös automaattisesti', async () => {
+    mocks.state.leads = [];
+    const run = await runMonthlyPartnerReports(now);
+    expect(run.results[0]).toMatchObject({ status: 'sent', moves: 0 });
+    expect(mocks.sendMail.mock.calls[0][0].to).toBe('laskutus@km.example');
+    expect(mocks.sendMail.mock.calls[0][0].html).toContain('Ei toteutuneita muuttoja');
+  });
+
+  it('merkitsemätön keikka kuulta: ei lähetetä kumppanille, esikatselu meille syineen', async () => {
+    mocks.state.leads.push(unfinished({}));
+    const run = await runMonthlyPartnerReports(now);
+    expect(run.results[0]).toMatchObject({ status: 'needs_approval', moves: 1 });
+    expect(mocks.sendMail).toHaveBeenCalledTimes(1);
+    const mail = mocks.sendMail.mock.calls[0][0];
+    expect(mail.to).toBe('info@muuttokone.example');
+    expect(mail.to).not.toContain('km.example');
+    expect(mail.subject).toMatch(/^\[Odottaa hyväksyntää – ei lähetetty\]/);
+    expect(mail.html).toContain('1 keikka jaksolta lokakuu 2026 on vielä merkitsemättä toteutuneeksi');
+    expect(mail.html).toContain('31.10.2026 Liisa Virtanen');
+    expect(mocks.state.reports[0].status).toBe('DRAFT');
+    expect(mocks.state.logs.map((l) => l.action)).toContain('partner_report.auto_send_skipped');
+  });
+
+  it('merkitsemätön keikka toisessa kuussa tai toisen kumppanin koodilla ei estä lähetystä', async () => {
+    mocks.state.leads.push(
+      unfinished({ id: 'marraskuu', requestedDate: new Date('2026-11-01T00:00:00Z') }),
+      unfinished({ id: 'toinen', discountPartner: 'Toinen Oy' }),
+      unfinished({ id: 'peruttu', status: 'CANCELLED' }),
+    );
+    const run = await runMonthlyPartnerReports(now);
+    expect(run.results[0]).toMatchObject({ status: 'sent' });
+  });
+
+  it('ilman kumppanin osoitetta raportti jää hyväksyttäväksi ja esikatselu kertoo syyn', async () => {
+    mocks.state.settings = [{ partner: 'Kiinteistömaailma', reportEmail: null, reportCcEmail: 'info@muuttokone.example' }];
+    const run = await runMonthlyPartnerReports(now);
+    expect(run.results[0]).toMatchObject({ status: 'needs_approval' });
+    const mail = mocks.sendMail.mock.calls[0][0];
+    expect(mail.to).toBe('info@muuttokone.example');
+    expect(mail.html).toContain('Raporttia ei lähetetty automaattisesti: Aseta ensin Kiinteistömaailman sähköpostiosoite');
+    expect(mocks.state.reports[0].status).toBe('DRAFT');
   });
 
   it('cron-reitti vaatii CRON_SECRETin', async () => {
