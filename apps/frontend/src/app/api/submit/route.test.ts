@@ -39,7 +39,10 @@ const db = vi.hoisted(() => {
   return { state, prisma };
 });
 
-const discord = vi.hoisted(() => ({ postLeadToDiscord: vi.fn(async (_details: any) => null) }));
+const discord = vi.hoisted(() => ({
+  postLeadToDiscord: vi.fn(async (_details: any) => null),
+  postLeadViaWebhook: vi.fn(async (_details: any, _reason: string) => true),
+}));
 
 vi.mock('@/server/db', () => ({ prisma: db.prisma }));
 vi.mock('@/server/discord-bot', () => discord);
@@ -267,5 +270,58 @@ describe('/api/submit pyyntöraja', () => {
 
   it('paikallista kehitystä (yksityinen IP) ei rajoiteta', async () => {
     for (let i = 0; i < 12; i++) expect((await send('::1')).status).not.toBe(429);
+  });
+});
+
+describe('Muuttolaatikot-tilauksen Discord-ilmoitus', () => {
+  const rentalOrder = {
+    type: 'lead',
+    data: {
+      name: 'Laatikko Asiakas',
+      phone: '0401234567',
+      email: 'laatikot@example.com',
+      from_location: 'Mannerheimintie 1, 00100',
+      moving_date: '2027-01-15',
+      preferred_time: '08:00',
+      message: 'Vuokraus\n📦 Muuttolaatikot: 40 kpl × 14 vrk\nYhteensä: 120,00 €',
+      service_type: 'vuokraus',
+      source: 'website',
+      box_count: 40,
+      gdpr_consent: true,
+      company: '',
+    },
+  };
+
+  beforeEach(() => {
+    discord.postLeadToDiscord.mockClear();
+    discord.postLeadViaWebhook.mockClear();
+  });
+
+  it('tilaus menee Discordiin vuokrauksena', async () => {
+    const res = await submit(post('http://localhost/api/submit', rentalOrder));
+    expect(res.status).toBe(200);
+    await vi.waitFor(() => expect(discord.postLeadToDiscord).toHaveBeenCalled());
+    const details = discord.postLeadToDiscord.mock.calls[0][0];
+    expect(details.serviceKind).toBe('vuokraus');
+    expect(details.customerName).toBe('Laatikko Asiakas');
+    expect(details.notes).toContain('Muuttolaatikot');
+    expect(discord.postLeadViaWebhook).not.toHaveBeenCalled();
+  });
+
+  it('jos vaihe ennen Discordia kaatuu, ilmoitus lähtee silti webhookilla', async () => {
+    const boxRentals = await import('@/server/box-rentals');
+    vi.mocked(boxRentals.boxRentalWarningForNewLead).mockRejectedValueOnce(new Error('tietokantayhteys katkesi'));
+
+    const res = await submit(post('http://localhost/api/submit', rentalOrder));
+    expect(res.status).toBe(200);
+    await vi.waitFor(() => expect(discord.postLeadViaWebhook).toHaveBeenCalled());
+    expect(discord.postLeadToDiscord).not.toHaveBeenCalled();
+    const [details, reason] = discord.postLeadViaWebhook.mock.calls[0];
+    expect(reason).toBe('tietokantayhteys katkesi');
+    expect(details.leadId).toBe(db.state.leads.at(-1)!.id);
+    expect(details.serviceKind).toBe('vuokraus');
+    expect(details.phone).toBe('0401234567');
+    expect(details.fromAddress).toBe('Mannerheimintie 1, 00100');
+    expect(db.state.logs.some((l) => l.action === 'notify_new_lead.failed')).toBe(true);
   });
 });

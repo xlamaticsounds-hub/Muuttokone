@@ -5,7 +5,7 @@ import { prisma } from '@/server/db'; // <- make sure you have the hot-reload-sa
 import { LeadStatus, LeadSource } from '@prisma/client';
 import { rateLimitAndRecord } from '@/server/rate-limit';
 import { clientIpFromHeaders, isPrivateIp } from '@/server/request-ip';
-import { postLeadToDiscord } from '@/server/discord-bot';
+import { postLeadToDiscord, postLeadViaWebhook } from '@/server/discord-bot';
 import { sendDiscordNotification } from '@/server/discord-webhook';
 import { createTentativeLeadEvent, findOverlappingEvents } from '@/server/google-calendar';
 import { BOX_RENTAL, calculateBoxRental, describeBoxRental } from '@/features/calculator/boxRental';
@@ -300,7 +300,7 @@ async function submitLead(data: z.infer<typeof LeadSchema>) {
     // reach the person submitting the form as a 500, on top of every
     // individual step inside already being wrapped to never throw (see the
     // "never throw" comments in google-calendar.ts and discord-bot.ts).
-    notifyNewLead(lead, {
+    notifyNewLeadSafely(lead, {
       customerName: data.name || 'Ei nimeä',
       phone: data.phone ?? null,
       email: data.email ?? null,
@@ -317,14 +317,6 @@ async function submitLead(data: z.infer<typeof LeadSchema>) {
       preferredTime:
         typeof data.preferred_time === 'string' && /^\d{2}:\d{2}$/.test(data.preferred_time) ? data.preferred_time : null,
       serviceKind: data.service_type === 'vuokraus' ? 'vuokraus' : 'muutto',
-    }).catch((error) => {
-      console.error('[submit] notifyNewLead failed:', error);
-      logEvent({
-        entityType: 'Lead',
-        entityId: lead.id,
-        action: 'notify_new_lead.failed',
-        message: error instanceof Error ? error.message : String(error),
-      }).catch(() => {});
     });
   } else {
     // Already posted once — the reaction-driven bot workflow only runs the
@@ -372,6 +364,31 @@ type NotifyLeadDetails = {
   // Kumppanin alennuskoodilla tullut liidi (esim. "🏠 Kiinteistömaailma-koodi")
   discountField?: { name: string; value: string } | null;
 };
+
+/**
+ * notifyNewLead taustalla (ei odoteta, ks. submitLead). Jos jokin vaihe ennen Discord-viestiä
+ * kaatuu (kalenteri, laatikkoinventaario…), uusi liidi ilmoitetaan silti webhookilla — aiemmin
+ * virhe jäi vain lokiin, eikä Discordiin tullut mitään.
+ */
+function notifyNewLeadSafely(lead: Parameters<typeof notifyNewLead>[0], details: NotifyLeadDetails) {
+  notifyNewLead(lead, details).catch(async (error) => {
+    const reason = error instanceof Error ? error.message : String(error);
+    console.error('[submit] notifyNewLead failed:', error);
+    await logEvent({ entityType: 'Lead', entityId: lead.id, action: 'notify_new_lead.failed', message: reason }).catch(() => {});
+    await postLeadViaWebhook(
+      {
+        ...details,
+        leadId: lead.id,
+        fromAddress: lead.fromAddress,
+        toAddress: lead.toAddress,
+        hallintaUrl: `${process.env.NEXT_PUBLIC_BASE_URL || 'https://www.muuttokone.fi'}/hallinta/liidit/${lead.id}`,
+        overlapWarnings: [],
+        calendarLink: null,
+      },
+      reason,
+    ).catch(() => {});
+  });
+}
 
 // Shared by both submission paths that create a genuinely new lead —
 // submitLead's first-ever call for a given lead, and submitBooking's
@@ -695,7 +712,7 @@ async function submitBooking(data: any) {
   // reaction-driven bot and the calendar event never ran for a real
   // booking at all, only for the separate quick-quote lead path.
   // Not awaited — see the matching call in submitLead for why.
-  notifyNewLead(lead, {
+  notifyNewLeadSafely(lead, {
     customerName: data.contactName || 'Ei nimeä',
     phone: data.contactPhone ?? null,
     email: data.contactEmail ?? null,
@@ -728,14 +745,6 @@ async function submitBooking(data: any) {
     hasElevator: typeof data.elevatorFrom === 'boolean' ? data.elevatorFrom : null,
     boxCount: typeof data.boxCount === 'number' ? data.boxCount : null,
     notes: extraNotes || null,
-  }).catch((error) => {
-    console.error('[submit] notifyNewLead (booking) failed:', error);
-    logEvent({
-      entityType: 'Lead',
-      entityId: lead.id,
-      action: 'notify_new_lead.failed',
-      message: error instanceof Error ? error.message : String(error),
-    }).catch(() => {});
   });
 
   return { leadId: lead.id };

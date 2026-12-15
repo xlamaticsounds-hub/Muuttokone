@@ -14,11 +14,12 @@
 // functions, so keeping one persistent gateway connection alive for the
 // server's whole lifetime is a natural fit, not a workaround.
 
-import { Client, GatewayIntentBits, Partials, EmbedBuilder, Events, ChannelType } from 'discord.js';
+import { Client, GatewayIntentBits, Partials, EmbedBuilder, Events, ChannelType, type TextChannel } from 'discord.js';
 import { isCompletedStatus } from '@/lib/lead-status';
 import type { LeadStatus } from '@prisma/client';
 import { setLeadStatus, findLeadByDiscordMessageId } from '@/server/repo/leads';
 import { createLog } from '@/server/repo/logs';
+import { fitDiscordFields, sendDiscordNotification, type DiscordField } from '@/server/discord-webhook';
 import { recreateConfirmedLeadEvent, syncCalendarWithLeadStatus } from '@/server/google-calendar';
 
 const REACTION_STATUS_MAP: Record<string, LeadStatus> = {
@@ -214,94 +215,131 @@ export type LeadMessageDetails = {
   boxWarning?: string | null;
 };
 
+/** Liidi-ilmoituksen otsikko, kentät ja linkit — sama sisältö botin viestiin ja webhook-varalle. */
+export function leadMessageContent(details: LeadMessageDetails): { title: string; fields: DiscordField[]; description: string } {
+  const isRental = details.serviceKind === 'vuokraus';
+  const fields: DiscordField[] = [
+    { name: 'Nimi', value: details.customerName || 'Ei nimeä', inline: true },
+    { name: 'Puhelin', value: details.phone || 'Ei puhelinta', inline: true },
+    { name: 'Sähköposti', value: details.email || 'Ei sähköpostia', inline: true },
+    { name: isRental ? 'Toimitusosoite' : 'Mistä', value: details.fromAddress || '-', inline: true },
+    ...(isRental ? [] : [{ name: 'Minne', value: details.toAddress || '-', inline: true }]),
+    { name: isRental ? 'Toimituspäivä' : 'Muuttopäivä', value: details.requestedDateLabel || '-', inline: true },
+    { name: 'Tyyppi', value: details.sourceLabel, inline: true },
+  ];
+
+  if (details.priceLabel) fields.push({ name: 'Hinta', value: details.priceLabel, inline: true });
+  if (details.discountField) fields.push({ ...details.discountField, inline: true });
+  if (details.apartmentSizeLabel) fields.push({ name: 'Asunto', value: details.apartmentSizeLabel, inline: true });
+  if (details.squareMeters) fields.push({ name: 'Pinta-ala', value: `${details.squareMeters} m²`, inline: true });
+  if (details.floor !== null) fields.push({ name: 'Kerros', value: `${details.floor}`, inline: true });
+  if (details.hasElevator !== null) fields.push({ name: 'Hissi', value: details.hasElevator ? 'Kyllä' : 'Ei', inline: true });
+  if (details.boxCount) fields.push({ name: 'Laatikot', value: `${details.boxCount} kpl`, inline: true });
+  if (details.notes) fields.push({ name: 'Lisätiedot', value: details.notes, inline: false });
+  if (details.overlapWarnings.length > 0) {
+    fields.push({ name: '⚠️ Toinen keikka samana päivänä', value: details.overlapWarnings.join(', '), inline: false });
+  }
+  if (details.baseTripNote) fields.push({ name: '⚠️ Kaukana tukikohdasta', value: details.baseTripNote, inline: false });
+  if (details.boxWarning) fields.push({ name: '📦 Laatikot eivät riitä', value: details.boxWarning, inline: false });
+
+  const linkLines = [`[Avaa hallintapaneelissa](${details.hallintaUrl})`];
+  if (details.calendarLink) linkLines.push(`[Kalenteritapahtuma (alustava)](${details.calendarLink})`);
+
+  return {
+    title: isRental ? '📦 Uusi vuokraus' : '🚀 Uusi tarjouspyyntö',
+    // Pitkä asiakkaan viesti (yli 1024 merkkiä) kaatoi aiemmin koko ilmoituksen: lyhennetään rajoihin.
+    fields: fitDiscordFields(fields),
+    description: linkLines.join(' · '),
+  };
+}
+
+async function logDiscordFailure(leadId: string, action: string, message: string) {
+  try {
+    await createLog({ entityType: 'Lead', entityId: leadId, action, message });
+  } catch {
+    // best effort — don't let a logging failure mask the original error
+  }
+}
+
+/**
+ * Varareitti, kun botti ei saa liidiä kanavalle: sama ilmoitus webhookilla (ei reaktioita, joten tila
+ * vaihdetaan hallinnasta). Näin uusi liidi ei koskaan jää kokonaan ilman ilmoitusta.
+ */
+export async function postLeadViaWebhook(details: LeadMessageDetails, reason: string): Promise<boolean> {
+  const { title, fields, description } = leadMessageContent(details);
+  const sent = await sendDiscordNotification(title, fields, {
+    description: `${description}\n⚠️ Botti ei saanut viestiä läpi, joten tila vaihdetaan hallinnasta. Syy: ${reason}`,
+    color: STATUS_COLOR.NEW,
+  });
+  await logDiscordFailure(
+    details.leadId,
+    sent ? 'discord.post_lead.webhook_fallback' : 'discord.post_lead.webhook_fallback_failed',
+    sent ? `Ilmoitus lähetettiin webhookilla, koska botti ei onnistunut: ${reason}` : `Myös webhook-ilmoitus epäonnistui. Botin virhe: ${reason}`,
+  );
+  return sent;
+}
+
 /**
  * Posts a new lead to the configured Discord channel and pre-adds the three
  * status reactions. Returns the message/channel id to persist on the Lead so
- * a later reaction can be matched back to it, or null if the bot isn't
- * configured, isn't reachable, or the post otherwise fails — the caller must
- * still create the lead regardless (same rule as Calendar: never block on
- * this).
+ * a later reaction can be matched back to it, or null if the bot couldn't post
+ * it — in that case the same notification goes out via the webhook instead
+ * (postLeadViaWebhook), so a new lead is never left without any notification.
+ * Never throws: the caller must still create the lead regardless.
  */
 export async function postLeadToDiscord(
   details: LeadMessageDetails,
 ): Promise<{ messageId: string; channelId: string } | null> {
   const client = startDiscordBot();
-  if (!client) return null;
+  if (!client) {
+    await postLeadViaWebhook(details, 'DISCORD_BOT_TOKEN tai DISCORD_LEADS_CHANNEL_ID puuttuu palvelimelta');
+    return null;
+  }
 
+  let posted: { messageId: string; channelId: string };
+  let message: Awaited<ReturnType<TextChannel['send']>>;
   try {
     await waitUntilReady(client);
 
     const channel = await client.channels.fetch(process.env.DISCORD_LEADS_CHANNEL_ID as string);
     if (!channel || channel.type !== ChannelType.GuildText) {
-      console.error('[discord-bot] DISCORD_LEADS_CHANNEL_ID ei osoita tekstikanavaan johon botilla on pääsy.');
-      return null;
+      throw new Error('DISCORD_LEADS_CHANNEL_ID ei osoita tekstikanavaan johon botilla on pääsy.');
     }
 
-    const isRental = details.serviceKind === 'vuokraus';
+    const { title, fields, description } = leadMessageContent(details);
     const embed = new EmbedBuilder()
-      .setTitle(isRental ? '📦 Uusi vuokraus' : '🚀 Uusi tarjouspyyntö')
+      .setTitle(title)
       .setColor(STATUS_COLOR.NEW)
-      .addFields(
-        { name: 'Nimi', value: details.customerName || 'Ei nimeä', inline: true },
-        { name: 'Puhelin', value: details.phone || 'Ei puhelinta', inline: true },
-        { name: 'Sähköposti', value: details.email || 'Ei sähköpostia', inline: true },
-        { name: isRental ? 'Toimitusosoite' : 'Mistä', value: details.fromAddress || '-', inline: true },
-        ...(isRental ? [] : [{ name: 'Minne', value: details.toAddress || '-', inline: true }]),
-        { name: isRental ? 'Toimituspäivä' : 'Muuttopäivä', value: details.requestedDateLabel || '-', inline: true },
-        { name: 'Tyyppi', value: details.sourceLabel, inline: true },
-      );
+      .addFields(fields)
+      .setDescription(description)
+      .setFooter({ text: 'Tila: NEW' });
 
-    if (details.priceLabel) embed.addFields({ name: 'Hinta', value: details.priceLabel, inline: true });
-    if (details.discountField) embed.addFields({ ...details.discountField, inline: true });
-    if (details.apartmentSizeLabel) embed.addFields({ name: 'Asunto', value: details.apartmentSizeLabel, inline: true });
-    if (details.squareMeters) embed.addFields({ name: 'Pinta-ala', value: `${details.squareMeters} m²`, inline: true });
-    if (details.floor !== null) embed.addFields({ name: 'Kerros', value: `${details.floor}`, inline: true });
-    if (details.hasElevator !== null)
-      embed.addFields({ name: 'Hissi', value: details.hasElevator ? 'Kyllä' : 'Ei', inline: true });
-    if (details.boxCount) embed.addFields({ name: 'Laatikot', value: `${details.boxCount} kpl`, inline: true });
-    if (details.notes) embed.addFields({ name: 'Lisätiedot', value: details.notes, inline: false });
+    message = await channel.send({ embeds: [embed] });
+    posted = { messageId: message.id, channelId: message.channelId };
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    console.error('[discord-bot] Failed to post lead message:', error);
+    await logDiscordFailure(details.leadId, 'discord.post_lead.failed', reason);
+    await postLeadViaWebhook(details, reason);
+    return null;
+  }
 
-    if (details.overlapWarnings.length > 0) {
-      embed.addFields({
-        name: '⚠️ Toinen keikka samana päivänä',
-        value: details.overlapWarnings.join(', '),
-        inline: false,
-      });
-    }
-
-    if (details.baseTripNote) {
-      embed.addFields({ name: '⚠️ Kaukana tukikohdasta', value: details.baseTripNote.slice(0, 1000), inline: false });
-    }
-
-    if (details.boxWarning) {
-      embed.addFields({ name: '📦 Laatikot eivät riitä', value: details.boxWarning.slice(0, 1000), inline: false });
-    }
-
-    const linkLines = [`[Avaa hallintapaneelissa](${details.hallintaUrl})`];
-    if (details.calendarLink) linkLines.push(`[Kalenteritapahtuma (alustava)](${details.calendarLink})`);
-    embed.setDescription(linkLines.join(' · '));
-    embed.setFooter({ text: 'Tila: NEW' });
-
-    const message = await channel.send({ embeds: [embed] });
+  // Viesti on jo kanavalla: reaktioiden epäonnistuminen ei saa hukata viestin tunnistetta, muuten
+  // myöhempi käsin lisätty reaktio ei enää löydä liidiä (eikä varareitti saa lähettää toista viestiä).
+  try {
     for (const emoji of Object.keys(REACTION_STATUS_MAP)) {
       await message.react(emoji);
     }
-
-    return { messageId: message.id, channelId: message.channelId };
   } catch (error) {
-    console.error('[discord-bot] Failed to post lead message:', error);
-    try {
-      await createLog({
-        entityType: 'Lead',
-        entityId: details.leadId,
-        action: 'discord.post_lead.failed',
-        message: error instanceof Error ? error.message : String(error),
-      });
-    } catch {
-      // best effort — don't let a logging failure mask the original error
-    }
-    return null;
+    console.warn('[discord-bot] Lead posted but adding reactions failed:', error);
+    await logDiscordFailure(
+      details.leadId,
+      'discord.post_lead.reactions_failed',
+      `Viesti lähti, mutta reaktioiden lisäys epäonnistui: ${error instanceof Error ? error.message : String(error)}`,
+    );
   }
+
+  return posted;
 }
 
 function waitUntilReady(client: Client, timeoutMs = 15000): Promise<void> {
