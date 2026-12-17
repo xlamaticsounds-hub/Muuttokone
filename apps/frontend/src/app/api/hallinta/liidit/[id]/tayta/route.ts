@@ -28,5 +28,5 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
   const result = await updateLeadFromMaterial(id, { text, images }, { fillOnly: true, actor: session.user?.email ?? null, origin: 'stored_images' });
   if (!result.ok) return NextResponse.json({ success: false, message: result.message }, { status: 500 });
   revalidatePath(`/hallinta/liidit/${id}`);
-  return NextResponse.json({ success: true, update: { changes: result.changes, warnings: result.warnings, summary: result.summary } });
+  return NextResponse.json({ success: true, update: { changes: result.changes, warnings: result.warnings, summary: result.summary, followUps: result.followUps } });
 }

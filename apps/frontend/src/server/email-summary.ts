@@ -35,7 +35,17 @@ export type EmailSummaryData = {
   mailboxes?: string[];
 };
 
-export type EmailSummaryResult = { success: true; data: EmailSummaryData } | { success: false; message: string };
+/** Mitä sähköpostiketju päivitti liidille (vain liidin sivun napista, ei yöajossa). */
+export type EmailLeadUpdate =
+  | { changes: string[]; warnings: string[]; summary: string | null; followUps: string[] }
+  | { error: string };
+
+export type EmailSummaryResult =
+  | { success: true; data: EmailSummaryData; leadUpdate?: EmailLeadUpdate | null }
+  | { success: false; message: string };
+
+/** Ketjusta uusimmat viestit liidin päivitykseen (uusin tieto ratkaisee). */
+const MAX_UPDATE_TRANSCRIPT = 12000;
 
 // Lead.emailSummary on Prisma Json-kenttä, joten sen muoto pitää tarkistaa ajossa — sama
 // varovaisuus kuin Lead.formData:ssa (parseLeadFormData) ja Invoice.items:ssä (parseInvoiceItems).
@@ -228,10 +238,15 @@ const SummarySchema = z.object({
  *
  * Palauttaa aina tuloksen (ei heitä) — sama periaate kuin send-quote.ts/send-receipt.ts:ssä.
  */
-export async function generateLeadEmailSummary(leadId: string, session?: MailSession): Promise<EmailSummaryResult> {
+export async function generateLeadEmailSummary(
+  leadId: string,
+  session?: MailSession,
+  /** updateLead: päivitä myös liidin tiedot ketjusta (liidin sivun nappi). Yöajo ei päivitä liidiä. */
+  options: { updateLead?: boolean; actor?: string | null } = {},
+): Promise<EmailSummaryResult> {
   const ownSession = session ? null : createMailSession();
   try {
-    return await generateLeadEmailSummaryInner(leadId, session ?? ownSession!);
+    return await generateLeadEmailSummaryInner(leadId, session ?? ownSession!, options);
   } catch (err) {
     console.error('generateLeadEmailSummary: unexpected error', err);
     return {
@@ -243,7 +258,11 @@ export async function generateLeadEmailSummary(leadId: string, session?: MailSes
   }
 }
 
-async function generateLeadEmailSummaryInner(leadId: string, session: MailSession): Promise<EmailSummaryResult> {
+async function generateLeadEmailSummaryInner(
+  leadId: string,
+  session: MailSession,
+  options: { updateLead?: boolean; actor?: string | null },
+): Promise<EmailSummaryResult> {
   if (!process.env.GOOGLE_GENERATIVE_AI_API_KEY) {
     return { success: false, message: 'AI-palvelua ei ole määritetty (GOOGLE_GENERATIVE_AI_API_KEY puuttuu).' };
   }
@@ -326,6 +345,23 @@ async function generateLeadEmailSummaryInner(leadId: string, session: MailSessio
 
   await prisma.lead.update({ where: { id: leadId }, data: { emailSummary: data } });
 
+  // Sama tekoälypäivitys kuin kuvakaappauksista: ketjun uudet tiedot (osoitteet, kerrokset, tavarat ...)
+  // liidille. Aiemmin yhteenveto vain näytettiin, eikä liidin tietoja päivitetty.
+  let leadUpdate: EmailLeadUpdate | null = null;
+  if (options.updateLead) {
+    const { isLeadUpdateAiConfigured, updateLeadFromMaterial } = await import('@/server/lead-update');
+    if (isLeadUpdateAiConfigured()) {
+      const result = await updateLeadFromMaterial(
+        leadId,
+        { text: transcript.slice(-MAX_UPDATE_TRANSCRIPT), kind: 'email_thread' },
+        { actor: options.actor ?? null, origin: 'email_summary' },
+      );
+      leadUpdate = result.ok
+        ? { changes: result.changes, warnings: result.warnings, summary: result.summary, followUps: result.followUps }
+        : { error: result.message };
+    }
+  }
+
   await createLog({
     entityType: 'Lead',
     entityId: leadId,
@@ -334,5 +370,5 @@ async function generateLeadEmailSummaryInner(leadId: string, session: MailSessio
     data: { messageCount: entries.length, agreedDatesCount: object.agreedDates.length, mailboxes },
   });
 
-  return { success: true, data };
+  return { success: true, data, leadUpdate };
 }

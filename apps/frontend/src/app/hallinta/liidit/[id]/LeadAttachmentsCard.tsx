@@ -9,10 +9,10 @@ import { primaryButton, secondaryButton, textareaClass } from '../../form-styles
 
 export type AttachmentDto = { id: string; name: string; size: number; createdAt: string };
 
-type UpdateResult = { changes: string[]; warnings: string[]; summary: string | null };
+export type UpdateResult = { changes: string[]; warnings: string[]; summary: string | null; followUps?: string[] };
 
 /** Mitä tekoäly päivitti liidille (tai ettei mitään uutta löytynyt). */
-function UpdateReport({ result, note }: { result: UpdateResult; note: string | null }) {
+export function UpdateReport({ result, note }: { result: UpdateResult; note: string | null }) {
   const nothing = result.changes.length === 0 && result.warnings.length === 0;
   return (
     <div className="rounded-md border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900 dark:border-emerald-900/40 dark:bg-emerald-900/20 dark:text-emerald-100" role="status">
@@ -30,6 +30,13 @@ function UpdateReport({ result, note }: { result: UpdateResult; note: string | n
                 ))}
               </ul>
             </>
+          )}
+          {(result.followUps?.length ?? 0) > 0 && (
+            <ul className="mt-2 list-disc space-y-0.5 pl-5">
+              {result.followUps!.map((f) => (
+                <li key={f}>{f}</li>
+              ))}
+            </ul>
           )}
           {result.warnings.length > 0 && (
             <div className="mt-2 rounded bg-amber-50 p-2 text-amber-900 dark:bg-amber-900/20 dark:text-amber-100">

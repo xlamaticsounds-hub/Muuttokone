@@ -4,7 +4,8 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Mail, RefreshCw, CalendarClock, HelpCircle } from 'lucide-react';
 import { generateLeadEmailSummaryAction } from '@/server/email-summary-actions';
-import type { EmailSummaryData } from '@/server/email-summary';
+import type { EmailLeadUpdate, EmailSummaryData } from '@/server/email-summary';
+import { UpdateReport } from './LeadAttachmentsCard';
 
 export default function EmailSummarySection({
   leadId,
@@ -20,14 +21,17 @@ export default function EmailSummarySection({
   const [summary, setSummary] = useState<EmailSummaryData | null>(initialSummary);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [leadUpdate, setLeadUpdate] = useState<EmailLeadUpdate | null>(null);
 
   const handleGenerate = async () => {
     setLoading(true);
     setError(null);
+    setLeadUpdate(null);
     try {
       const result = await generateLeadEmailSummaryAction(leadId);
       if (result.success) {
         setSummary(result.data);
+        setLeadUpdate(result.leadUpdate ?? null);
         router.refresh();
       } else {
         setError(result.message);
@@ -62,13 +66,26 @@ export default function EmailSummarySection({
 
       <p className="mb-4 text-xs text-gray-500 dark:text-gray-400">
         AI käy läpi tarjous@- ja info@muuttokone.fi-postilaatikoiden sähköpostit tämän liidin osalta (myös Muuttomaailma-tarjousten
-        yhteenvedot) ja poimii niistä sovitut ajat. Päivitä yhteenveto napista, kun sähköposteja on tullut lisää.
+        yhteenvedot), poimii niistä sovitut ajat ja päivittää uudet tiedot liidille (osoitteet, kerrokset, tavarat ...). Päivitä
+        yhteenveto napista, kun sähköposteja on tullut lisää.
       </p>
 
       {error && (
         <p className="mb-4 rounded-md bg-red-50 px-3 py-2 text-sm text-red-600 dark:bg-red-900/20 dark:text-red-400">
           {error}
         </p>
+      )}
+
+      {leadUpdate && (
+        <div className="mb-4">
+          {'error' in leadUpdate ? (
+            <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-600 dark:bg-red-900/20 dark:text-red-400">
+              Liidin tietoja ei päivitetty: {leadUpdate.error}
+            </p>
+          ) : (
+            <UpdateReport result={leadUpdate} note="Liidin tiedot tarkistettu sähköposteista." />
+          )}
+        </div>
       )}
 
       {!summary && !error && (

@@ -75,6 +75,7 @@ const {
   createTentativeLeadEvent,
   findOverlappingEvents,
   moveTeamEventsToTeamCalendars,
+  resyncLeadCalendarEvent,
   teamsWithOwnCalendar,
   upsertAllDayEvent,
 } = await import('./google-calendar');
@@ -167,5 +168,28 @@ describe('tiimien kalenterit', () => {
     expect(mocks.events.move).not.toHaveBeenCalled();
     expect(mocks.prisma.lead.findUnique).not.toHaveBeenCalled();
     expect(await moveTeamEventsToTeamCalendars()).toEqual({ leads: 0, moved: 0, failed: 0 });
+  });
+
+  it('kalenterin päivitys vaihtaa myös osoitteen, nimen ja kellonajan merkintään (ei vain aikaa)', async () => {
+    const created = await createTentativeLeadEvent(details('hki'));
+    Object.assign(mocks.leads.get('hki')!, {
+      calendarEventId: created!.eventId,
+      status: 'WON',
+      requestedDate: new Date('2026-12-01T00:00:00Z'),
+      fromAddress: 'Mannerheimintie 1, Helsinki',
+      toAddress: 'Kalevankatu 12 B 7, Helsinki',
+      notes: null,
+      formData: { preferredTime: 'klo 10' },
+      contact: { firstName: 'Uusi', lastName: 'Nimi' },
+    });
+    const result = await resyncLeadCalendarEvent('hki');
+    expect(result.ok).toBe(true);
+    const event = mocks.cal('cal_shared').get(created!.eventId)!;
+    expect(event.summary).toBe('Muutto – Uusi Nimi');
+    expect(event.description).toContain('Minne: Kalevankatu 12 B 7, Helsinki');
+    expect(event.description).toContain('Toivottu kellonaika: klo 10');
+    // Vahvistettu keikka: alustavan merkinnän teksti vaihtuu vahvistetuksi
+    expect(event.description).toContain('✅ Vahvistettu');
+    expect(event.description).not.toContain('Alustava merkintä');
   });
 });

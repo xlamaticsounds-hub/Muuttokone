@@ -36,6 +36,7 @@ import { helsinkiLocalToUtc } from '@/lib/helsinki-time';
 import { GoogleAuth } from 'google-auth-library';
 import { createLog } from '@/server/repo/logs';
 import { TEAMS } from '@/lib/teams';
+import { baseTripSummary, leadBaseTripAdvice } from '@/lib/base-trip';
 import { setLeadCalendarEventId } from '@/server/repo/leads';
 import type { LeadStatus } from '@prisma/client';
 
@@ -227,6 +228,33 @@ export async function findOverlappingEvents(leadId: string, date: Date): Promise
 }
 
 /**
+ * Keikan kalenterimerkinnän otsikko ja kuvaus liidin tiedoista. Sama sisältö uudelle merkinnälle ja
+ * päivitykselle (resyncLeadCalendarEvent), jotta muutettu osoite tai kellonaika näkyy myös kalenterissa.
+ * Kuvaus päättyy alustavan merkinnän tekstiin; vahvistettu keikka vaihtaa sen (confirmCalendarEvent).
+ */
+export function leadEventContent(details: LeadEventDetails): { summary: string; description: string } {
+  const isRental = details.serviceKind === 'vuokraus';
+  const descriptionLines = [
+    `Asiakas: ${details.customerName}`,
+    details.fromAddress ? `${isRental ? 'Toimitusosoite' : 'Mistä'}: ${details.fromAddress}` : null,
+    !isRental && details.toAddress ? `Minne: ${details.toAddress}` : null,
+    details.preferredTime
+      ? `Toivottu kellonaika: ${details.preferredTime}${parsePreferredTime(details.preferredTime) ? '' : ` (ei tunnistettu, merkitty klo ${formatClockTime(DEFAULT_START)})`}`
+      : `Kellonaika: ei ilmoitettu (merkitty klo ${formatClockTime(DEFAULT_START)})`,
+    details.notes ? `Lisätiedot: ${details.notes}` : null,
+    details.baseTripNote ? `⚠️ Kaukana tukikohdasta: ${details.baseTripNote}` : null,
+    '',
+    `Liidi hallintapaneelissa: ${details.hallintaUrl}`,
+    '',
+    PENDING_NOTE,
+  ].filter((line): line is string => line !== null);
+  return {
+    summary: `${isRental ? 'Vuokraus (toimitus)' : 'Muutto'} – ${details.customerName}`,
+    description: descriptionLines.join('\n'),
+  };
+}
+
+/**
  * Creates a TENTATIVE calendar event for a new lead — tentative rather than
  * confirmed so the calendar doesn't fill up with jobs that never actually
  * happen. It's confirmed (or cancelled) from the Discord reaction later.
@@ -259,29 +287,14 @@ export async function createTentativeLeadEvent(
 
   const start = calendarEventStart(details.requestedDate, details.preferredTime);
   const end = new Date(start.getTime() + DEFAULT_JOB_DURATION_HOURS * 60 * 60 * 1000);
-
-  const isRental = details.serviceKind === 'vuokraus';
-  const descriptionLines = [
-    `Asiakas: ${details.customerName}`,
-    details.fromAddress ? `${isRental ? 'Toimitusosoite' : 'Mistä'}: ${details.fromAddress}` : null,
-    !isRental && details.toAddress ? `Minne: ${details.toAddress}` : null,
-    details.preferredTime
-      ? `Toivottu kellonaika: ${details.preferredTime}${parsePreferredTime(details.preferredTime) ? '' : ` (ei tunnistettu, merkitty klo ${formatClockTime(DEFAULT_START)})`}`
-      : `Kellonaika: ei ilmoitettu (merkitty klo ${formatClockTime(DEFAULT_START)})`,
-    details.notes ? `Lisätiedot: ${details.notes}` : null,
-    details.baseTripNote ? `⚠️ Kaukana tukikohdasta: ${details.baseTripNote}` : null,
-    '',
-    `Liidi hallintapaneelissa: ${details.hallintaUrl}`,
-    '',
-    PENDING_NOTE,
-  ].filter((line): line is string => line !== null);
+  const { summary, description } = leadEventContent(details);
 
   try {
     const res = await client.events.insert({
       calendarId,
       requestBody: {
-        summary: `${isRental ? 'Vuokraus (toimitus)' : 'Muutto'} – ${details.customerName}`,
-        description: descriptionLines.join('\n'),
+        summary,
+        description,
         status: 'tentative',
         colorId: COLOR_ID_PENDING,
         start: { dateTime: start.toISOString(), timeZone: TIME_ZONE },
@@ -440,8 +453,16 @@ async function leadEventDetails(lead: LeadWithContact, requestedDate: Date): Pro
     preferredTime: leadPreferredTime(pfd),
     serviceKind: payload.service_type === 'vuokraus' ? 'vuokraus' : 'muutto',
     notes: lead.notes,
+    baseTripNote: baseTripNoteOf(lead, payload.service_type === 'vuokraus'),
     hallintaUrl: `${process.env.NEXT_PUBLIC_BASE_URL || 'https://www.muuttokone.fi'}/hallinta/liidit/${lead.id}`,
   };
+}
+
+/** Sama tukikohtamuistutus kuin uuden liidin merkinnässä, jotta se ei katoa kalenterin päivityksessä. */
+function baseTripNoteOf(lead: LeadWithContact, isRental: boolean): string | null {
+  if (isRental) return null;
+  const advice = leadBaseTripAdvice(lead);
+  return advice ? baseTripSummary(advice) : null;
 }
 
 export type CalendarSyncResult = { ok: boolean; message: string };
@@ -474,10 +495,15 @@ export async function resyncLeadCalendarEvent(leadId: string): Promise<CalendarS
       try {
         const { calendarId } = await resolveEventCalendar(client, lead.id, lead.calendarEventId);
         if (!calendarId) return { ok: false, message: 'Google-kalenteria ei ole määritetty palvelimelle.' };
+        // Myös otsikko ja kuvaus: muuten korjattu osoite, nimi tai kellonaika näkyi vain liidillä,
+        // ja kalenteriin jäivät liidin luonnin aikaiset tiedot.
+        const { summary, description } = leadEventContent(details);
         const res = await client.events.patch({
           calendarId,
           eventId: lead.calendarEventId,
           requestBody: {
+            summary,
+            description,
             start: { dateTime: start.toISOString(), timeZone: TIME_ZONE },
             end: { dateTime: end.toISOString(), timeZone: TIME_ZONE },
           },

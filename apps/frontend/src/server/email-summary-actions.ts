@@ -13,5 +13,6 @@ export async function generateLeadEmailSummaryAction(leadId: string): Promise<Em
   if (!session) {
     return { success: false, message: 'Kirjaudu sisään luodaksesi yhteenvedon.' };
   }
-  return generateLeadEmailSummary(leadId);
+  // Liidin sivun nappi päivittää myös liidin tiedot ketjusta (yöajo /api/cron/email-summaries ei)
+  return generateLeadEmailSummary(leadId, undefined, { updateLead: true, actor: session.user?.email ?? null });
 }

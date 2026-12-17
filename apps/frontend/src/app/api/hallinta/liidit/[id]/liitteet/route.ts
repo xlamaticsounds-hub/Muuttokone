@@ -51,11 +51,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   }
 
   // Samasta materiaalista liidin tiedot ajan tasalle (ei uutta liidiä)
-  let update: { changes: string[]; warnings: string[]; summary: string | null } | null = null;
+  let update: { changes: string[]; warnings: string[]; summary: string | null; followUps: string[] } | null = null;
   let updateError: string | null = null;
   if (form.get('update') !== '0' && isLeadUpdateAiConfigured()) {
     const result = await updateLeadFromMaterial(id, { text, images: images.images }, { actor, origin: images.images.length ? 'images' : 'text' });
-    if (result.ok) update = { changes: result.changes, warnings: result.warnings, summary: result.summary };
+    if (result.ok) update = { changes: result.changes, warnings: result.warnings, summary: result.summary, followUps: result.followUps };
     else updateError = result.message;
   }
 

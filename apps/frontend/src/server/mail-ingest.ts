@@ -300,6 +300,7 @@ async function updateDetailsFromCustomerMail(mail: RawMail, lead: LeadWithContac
       title: `${fullName(lead.contact)} tarkensi tietoja sähköpostissa`,
       reason: [
         result.changes.length ? `Päivitetty liidille: ${result.changes.join('; ')}.` : '',
+        result.followUps.length ? result.followUps.join(' ') : '',
         result.warnings.length ? `Tarkista: ${result.warnings.join(' ')}` : '',
       ]
         .filter(Boolean)
